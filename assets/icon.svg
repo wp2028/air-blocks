@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6cc3f7"/>
+      <stop offset="1" stop-color="#e3f6ff"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff3b0" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#fff3b0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#sky)"/>
+
+  <!-- 要摘的星星 -->
+  <circle cx="404" cy="98" r="70" fill="url(#glow)"/>
+  <path d="M404 58 L415.8 82.5 L442.4 86.2 L423.1 104.9 L427.8 131.4 L404 118.8 L380.2 131.4 L384.9 104.9 L365.6 86.2 L392.2 82.5 Z" fill="#ffd866" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
+
+  <!-- 云 -->
+  <g fill="#ffffff">
+    <circle cx="84" cy="196" r="24"/>
+    <circle cx="112" cy="188" r="30"/>
+    <circle cx="140" cy="200" r="20"/>
+    <rect x="62" y="196" width="96" height="22" rx="11"/>
+  </g>
+
+  <!-- 浮空岛 -->
+  <path d="M74 412 C 80 452 190 478 256 500 C 322 478 432 452 438 412 Z" fill="#c78f5f"/>
+  <ellipse cx="256" cy="410" rx="190" ry="42" fill="#4fae66"/>
+  <ellipse cx="256" cy="400" rx="190" ry="42" fill="#7fd68c"/>
+  <ellipse cx="236" cy="396" rx="118" ry="24" fill="#8fdf9a"/>
+
+  <!-- 珊瑚色方块 -->
+  <path d="M312 342 L366 303 L366 381 L312 420 Z" fill="#d4686a"/>
+  <path d="M142 342 L312 342 L366 303 L196 303 Z" fill="#ffa59a"/>
+  <rect x="142" y="342" width="170" height="78" rx="6" fill="#ff7a6b"/>
+  <path d="M147 345 L306 345" stroke="#ffd6cf" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- 薄荷色圆柱 -->
+  <ellipse cx="256" cy="322" rx="74" ry="19" fill="#6eb291"/>
+  <rect x="182" y="260" width="148" height="62" fill="#7ed6a4"/>
+  <rect x="290" y="260" width="40" height="62" fill="#6eb291" opacity="0.7"/>
+  <ellipse cx="256" cy="260" rx="74" ry="19" fill="#a7e3c1"/>
+
+  <!-- 柠檬色方块 -->
+  <path d="M300 205 L342 175 L342 245 L300 275 Z" fill="#d5b260"/>
+  <path d="M170 205 L300 205 L342 175 L212 175 Z" fill="#ffe397"/>
+  <rect x="170" y="205" width="130" height="70" rx="6" fill="#ffd666"/>
+  <path d="M175 208 L294 208" stroke="#fff1c4" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- 正在摇摆、准备松手的薰衣草色方块，下面是影子和虚线 -->
+  <ellipse cx="220" cy="190" rx="52" ry="12" fill="#1e2850" opacity="0.16"/>
+  <path d="M220 140 L220 186" stroke="#ffffff" stroke-width="3" stroke-dasharray="6 7" stroke-linecap="round" opacity="0.85"/>
+  <path d="M260 72 L299 44 L299 106 L260 134 Z" fill="#8e80da"/>
+  <path d="M140 72 L260 72 L299 44 L179 44 Z" fill="#c3b8ff"/>
+  <rect x="140" y="72" width="120" height="62" rx="6" fill="#a797ff"/>
+  <path d="M145 75 L254 75" stroke="#e6e0ff" stroke-width="3" stroke-linecap="round"/>
+</svg>

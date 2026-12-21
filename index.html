@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#6cc3f7">
+<meta name="format-detection" content="telephone=no">
+<title>星星积木</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="stage" role="img" aria-label="星星积木游戏画面"></canvas>
+
+  <div class="hud hide" id="hud" aria-hidden="true">
+    <div class="score" id="score">0</div>
+    <div class="hud-best" id="hudBest"></div>
+    <div class="combo" id="combo"></div>
+    <div class="tap-hint" id="tapHint"></div>
+  </div>
+
+  <button class="icon-btn pause-btn" id="pauseBtn" type="button" aria-label="暂停" hidden>
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
+  </button>
+
+  <button class="icon-btn" id="muteBtn" type="button" aria-label="声音" aria-pressed="false">
+    <svg class="ic-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+    <svg class="ic-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z" fill="currentColor"/><path d="m16 9 6 6"/><path d="m22 9-6 6"/></svg>
+  </button>
+
+  <div class="timer" id="timer" aria-hidden="true">
+    <svg viewBox="0 0 44 44"><circle class="timer-rim" cx="22" cy="22" r="21.2"/><circle class="timer-bg" cx="22" cy="22" r="19"/><circle class="timer-arc" id="timerArc" cx="22" cy="22" r="19"/></svg>
+    <span id="timerNum">10</span>
+    <small>秒</small>
+  </div>
+
+  <div class="zone" id="zone" aria-live="polite">
+    <div class="zone-card">
+      <div class="zone-icon" aria-hidden="true">
+        <svg viewBox="0 0 32 32"><path d="M6 12.5 19 12.5 19 25 6 25Z" fill="#efe6d0"/><path d="M6 12.5 12 7.5 25 7.5 19 12.5Z" fill="#fbf6e8"/><path d="M19 12.5 25 7.5 25 20 19 25Z" fill="#cfc4a8"/></svg>
+        <div class="confetti" id="confetti"></div>
+      </div>
+      <p class="zone-pass">过关</p>
+      <p class="zone-name" id="zoneName"></p>
+      <p class="zone-kicker" id="zoneKicker"></p>
+      <p class="zone-desc" id="zoneDesc"></p>
+      <p class="zone-next" id="zoneNext"></p>
+    </div>
+  </div>
+
+  <div class="overlay start show" id="startScreen">
+    <h1 class="title">星星积木</h1>
+    <p class="subtitle">积木在空中左右摇摆<br>点一下放下它，叠稳了别让塔倒</p>
+    <p class="start-best" id="startBest"></p>
+    <button class="primary-btn pulse" id="startBtn" type="button">开始游戏</button>
+    <p class="key-tip">电脑上也可以按空格键</p>
+  </div>
+
+  <div class="overlay pause" id="pauseScreen" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+    <div class="pause-card">
+      <p class="pause-title" id="pauseTitle">已暂停</p>
+      <p class="pause-info" id="pauseInfo"></p>
+      <button class="primary-btn" id="resumeBtn" type="button">继续游戏</button>
+      <button class="text-btn" id="homeBtn" type="button">回到首页</button>
+    </div>
+  </div>
+
+  <div class="overlay result" id="result" role="dialog" aria-modal="true" aria-labelledby="resultLabel">
+    <div class="result-card">
+      <button class="result-home" id="resultHome" type="button" aria-label="回到首页">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4.5l8 7M6.5 10v9h11v-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div class="result-label" id="resultLabel"></div>
+      <div class="result-score"><span id="resultScore">0</span></div>
+      <p class="result-best" id="resultBest"></p>
+      <div class="result-stats">
+        <div><span>最高层数</span><b id="statFloors">0</b></div>
+        <div><span>最长连击</span><b id="statCombo">0</b></div>
+        <div><span>精准</span><b id="statPerfect">0</b></div>
+      </div>
+      <button class="primary-btn" id="restartBtn" type="button">再来一局</button>
+    </div>
+  </div>
+
+</div>
+<script src="js/game.js"></script>
+</body>
+</html>

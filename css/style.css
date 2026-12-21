@@ -1,0 +1,519 @@
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --ink: #2a3150;
+  --muted: #7a809a;
+  --accent: #ff6a4d;
+  --accent-dark: #d9533a;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #6cc3f7;
+}
+
+body {
+  font-family: var(--font);
+  color: #fff;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+#app { position: fixed; inset: 0; overflow: hidden; }
+
+#stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: pointer;
+}
+
+/* ---------- 顶部分数 ---------- */
+.hud {
+  position: absolute;
+  /* 照录屏：分数、连击牌都靠左；开局和塔倒时瞬间出现、瞬间消失 */
+  left: calc(env(safe-area-inset-left, 0px) + 22px);
+  right: 120px;
+  top: calc(env(safe-area-inset-top, 0px) + 8px);   /* 分数和右边的暂停按钮在同一行 */
+  text-align: left;
+  pointer-events: none;
+  contain: layout style;          /* 分数变化只在这块里重新排版 */
+}
+.hud.hide { opacity: 0; }
+
+.score {
+  display: inline-block;
+  font-size: clamp(48px, 14vmin, 72px);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 1px;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 2px rgba(20, 40, 90, .25), 0 4px 18px rgba(20, 40, 90, .35);
+}
+
+.hud-best {
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  opacity: .95;
+  text-shadow: 0 1px 2px rgba(20, 40, 90, .5), 0 0 8px rgba(20, 40, 90, .3);
+}
+
+/* ---------- 声音按钮 ---------- */
+.icon-btn {
+  position: absolute;
+  z-index: 30;
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  right: calc(env(safe-area-inset-right, 0px) + 14px);
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .24);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color .15s ease, transform .08s ease;
+}
+.icon-btn:active { transform: scale(.92); }
+.icon-btn svg { width: 22px; height: 22px; filter: drop-shadow(0 1px 2px rgba(20, 40, 90, .3)); }
+.icon-btn .ic-off { display: none; }
+.icon-btn[aria-pressed="true"] .ic-on { display: none; }
+.icon-btn[aria-pressed="true"] .ic-off { display: block; }
+
+.icon-btn:focus-visible,
+.primary-btn:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+
+/* 暂停按钮在左上角 */
+/* 照录屏：深色实心圆、白色两竖，在右上角；游戏里声音按钮让到它左边 */
+.hud:not(.hide) ~ #muteBtn { right: calc(env(safe-area-inset-right, 0px) + 64px); }
+.pause-btn { background: #141c36; box-shadow: 0 0 0 1.5px rgba(49, 73, 103, .9); }
+.pause-btn svg { width: 20px; height: 20px; filter: none; }
+.icon-btn[hidden] { display: none; }
+
+/* ---------- 连击 ---------- */
+.combo {
+  display: block;
+  width: fit-content;
+  margin-top: 8px;
+  min-height: 27px;               /* 没字时也占住这一行，下面的提示小牌位置才不会变 */
+  box-sizing: border-box;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #17223f;             /* 照录屏：深色底、浅蓝字，瞬间出现和消失 */
+  color: #8ec1ff;
+  font-size: 14px;
+  font-weight: 800;
+  box-shadow: 0 4px 12px rgba(20, 40, 90, .18);
+  opacity: 0;
+}
+.combo.show { opacity: 1; }
+
+/* ---------- 每块积木的倒计时 ---------- */
+.timer {
+  position: absolute;
+  z-index: 15;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  right: calc(env(safe-area-inset-right, 0px) + 12px);
+  width: 48px;                    /* 照录屏：48 像素的深蓝圆，白色圆环，数字下面一个“秒”字 */
+  height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0;                     /* 松手时立刻消失，新积木出来时 0.15 秒淡入 */
+}
+.timer.show { opacity: 1; transition: opacity .15s linear; }
+.timer svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.timer-rim { fill: #314967; }
+.timer-bg { fill: #2f5181; stroke: #6f8fba; stroke-width: 3.5; }
+.timer-arc {
+  fill: none;
+  stroke: #e8f0ff;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-dasharray: 119.38;
+  stroke-dashoffset: 0;
+  transition: stroke .2s ease;
+}
+.timer span {
+  position: relative;
+  margin-top: 3px;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.timer small { position: relative; margin-top: 1px; font-size: 9px; line-height: 1; color: rgba(232, 240, 255, .7); }
+.timer.low .timer-arc { stroke: #ffb347; }
+.timer.low span { color: #ffe1a6; }
+
+/* ---------- 过关提示（照录屏：整屏变暗，顶上撒一把彩纸，文字一行行出现） ---------- */
+.zone {
+  position: absolute;
+  inset: 0;
+  z-index: 18;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: calc(env(safe-area-inset-top, 0px) + min(172px, 24vh));   /* 排在左上角分数、连击牌、提示小牌那一列的下面 */
+  pointer-events: none;
+  background: rgba(6, 9, 18, .63);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .25s linear, visibility 0s linear .25s;
+}
+.zone.show.under { visibility: hidden; transition: none; }   /* 暂停时先藏起来，继续后再露出来 */
+.zone.show { opacity: 1; visibility: visible; transition: opacity .15s linear; }
+.zone-card { width: min(250px, 72vw); color: #f6f1e4; text-align: center; }
+.zone.show .zone-card > * { animation: zoneIn .28s ease-out both; }
+.zone.show .zone-icon { animation-delay: .02s; }
+.zone.show .zone-pass { animation-delay: .1s; }
+.zone.show .zone-name { animation-name: zoneTitle; animation-delay: .16s; }
+.zone.show .zone-kicker { animation-delay: .24s; }
+.zone.show .zone-desc { animation-delay: .3s; }
+.zone.show .zone-next { animation-delay: .5s; }
+@keyframes zoneIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes zoneTitle { from { opacity: 0; filter: blur(6px); } to { opacity: 1; filter: blur(0); } }
+.zone-icon {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  margin: 0 auto 22px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, .4);
+  background: rgba(255, 255, 255, .12);
+}
+.zone-icon svg { display: block; width: 100%; height: 100%; }
+.zone-pass {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  font-size: 12px;
+  color: rgba(246, 241, 228, .8);
+}
+.zone-pass::before, .zone-pass::after { content: ''; width: 14px; height: 1px; background: rgba(246, 241, 228, .45); }
+.zone-name { margin-top: 6px; font-size: 38px; font-weight: 800; line-height: 1.25; }
+.zone-kicker { margin-top: 4px; font-size: 13px; color: rgba(246, 241, 228, .72); }
+.zone-desc { margin-top: 8px; font-size: 12px; color: rgba(246, 241, 228, .62); }
+.zone-desc:empty, .zone-next:empty { display: none; }
+.zone-next {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(246, 241, 228, .28);
+  font-size: 12px;
+  color: rgba(246, 241, 228, .6);
+}
+
+/* 彩纸：从小图标处往上喷开，再飘落淡出；每片的方向在脚本里定一次 */
+.confetti { position: absolute; left: 50%; top: 30%; width: 0; height: 0; }
+.confetti i {
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 8px;
+  height: 6px;
+  border-radius: 1.5px;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.zone.show .confetti i { animation: confetti 1.15s linear both; }
+@keyframes confetti {
+  0% { opacity: 0; transform: translate(0, 0) rotate(0) scale(.5); animation-timing-function: cubic-bezier(.1, .7, .3, 1); }
+  6% { opacity: 1; }
+  30% { opacity: 1; transform: translate(calc(var(--x) * .8), var(--y)) rotate(var(--r)) scale(1); animation-timing-function: cubic-bezier(.4, 0, .8, .6); }
+  100% { opacity: 0; transform: translate(var(--x), calc(var(--y) + var(--f))) rotate(calc(var(--r) * 2.4)) scale(1); }
+}
+
+/* ---------- 暂停 ---------- */
+.pause {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(10, 20, 50, .38);
+}
+.pause-card {
+  width: min(300px, 100%);
+  padding: 24px 20px 12px;
+  border-radius: 24px;
+  background: #141c36;             /* 和结算卡片同一套深色 */
+  color: #f2f5ff;
+  text-align: center;
+  box-shadow: 0 20px 50px rgba(10, 20, 60, .35);
+  transform: scale(.95);
+  transition: transform .25s cubic-bezier(.2, .8, .2, 1);
+}
+.pause.show .pause-card { transform: none; }
+.pause-title { font-size: 22px; font-weight: 800; }
+.pause-info { margin-top: 6px; font-size: 14px; color: rgba(242, 245, 255, .7); }
+.pause .primary-btn { width: 100%; margin-top: 18px; }
+.text-btn {
+  margin-top: 8px;
+  width: 100%;
+  height: 42px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: rgba(242, 245, 255, .75);
+  font: 700 15px/1 var(--font);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.text-btn:active { background: rgba(255, 255, 255, .1); }
+.text-btn:focus-visible { outline: 3px solid #ffb347; }
+
+/* ---------- 浮层通用 ---------- */
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;          /* 淡出过程中不拦截点击，避免吞掉第一下 */
+  transition: opacity .28s ease, visibility 0s linear .28s;
+}
+.overlay.cut, .overlay.show.cut { transition: none; }   /* 照录屏：开局、结算回首页都是瞬间切换 */
+.overlay.show {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity .28s ease;
+}
+
+/* ---------- 开始界面 ---------- */
+.start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* 照录屏：标题在上，叠好的积木在中间，「开始游戏」在岛的下方 */
+  padding: calc(env(safe-area-inset-top, 0px) + 12vh) 24px calc(env(safe-area-inset-bottom, 0px) + 7vh);
+  text-align: center;
+  cursor: pointer;
+}
+
+.title {
+  font-size: clamp(42px, 12.5vmin, 64px);
+  font-weight: 900;
+  letter-spacing: 6px;
+  line-height: 1.1;
+  text-shadow: 0 4px 0 #ff8a5c, 0 12px 30px rgba(20, 40, 90, .25);
+}
+
+.subtitle {
+  margin-top: 18px;
+  font-size: 15px;
+  line-height: 1.7;
+  font-weight: 700;
+  /* 白字压在白云上也要看得清 */
+  text-shadow: 0 1px 2px rgba(20, 40, 90, .55), 0 0 10px rgba(20, 40, 90, .35);
+}
+
+.start-best {
+  min-height: 20px;
+  margin-top: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  opacity: .95;
+  text-shadow: 0 1px 2px rgba(20, 40, 90, .55), 0 0 10px rgba(20, 40, 90, .35);
+}
+
+.start .primary-btn { margin-top: auto; }
+
+.key-tip {
+  margin-top: 14px;
+  min-height: 16px;
+  font-size: 12px;
+  font-weight: 700;
+  opacity: .95;
+  /* 这行字常压在岛底的泥土上，阴影加深一点才看得清 */
+  text-shadow: 0 1px 2px rgba(20, 40, 90, .6), 0 0 8px rgba(20, 40, 90, .45);
+}
+@media (hover: none) and (pointer: coarse) {
+  .key-tip { display: none; }
+}
+
+/* ---------- 按钮 ---------- */
+.primary-btn {
+  margin-top: 20px;
+  min-width: 180px;
+  height: 52px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: 26px;
+  background: linear-gradient(180deg, #ff8f6b, var(--accent));
+  color: #fff;
+  font: 800 18px/1 var(--font);
+  letter-spacing: 2px;
+  box-shadow: 0 5px 0 var(--accent-dark), 0 12px 24px rgba(217, 83, 58, .3);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform .08s ease, box-shadow .08s ease;
+}
+.primary-btn:active {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 var(--accent-dark), 0 6px 14px rgba(217, 83, 58, .3);
+}
+.primary-btn.pulse { animation: pulse 1.8s ease-in-out infinite; }
+.primary-btn.pulse:active { animation: none; }
+.overlay:not(.show) .pulse { animation-play-state: paused; }   /* 浮层隐藏后动画停掉 */
+
+@media (hover: hover) and (pointer: fine) {
+  .primary-btn:hover { background: linear-gradient(180deg, #ff9a78, #ff7357); }
+  .icon-btn:hover { background: rgba(255, 255, 255, .36); }
+}
+
+@keyframes pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.05); }
+}
+
+/* ---------- 结算卡片 ---------- */
+.result {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 16px calc(env(safe-area-inset-bottom, 0px) + 22px);
+  background: linear-gradient(180deg, rgba(10, 20, 50, 0) 40%, rgba(10, 20, 50, .32));
+}
+
+.result-card {
+  /* 照录屏：深色卡片，一行标题、大号分数、一条纪录小牌、三格数据、一个按钮，右上角回首页 */
+  position: relative;
+  width: min(360px, 100%);
+  padding: 22px 20px 20px;
+  border-radius: 24px;
+  background: #141c36;
+  color: #f2f5ff;
+  text-align: center;
+  box-shadow: 0 20px 50px rgba(10, 20, 60, .35);
+  transform: translateY(20px);
+  transition: transform .22s cubic-bezier(.2, .8, .2, 1);
+}
+.result.show .result-card { transform: none; }
+/* 照录屏：点回首页后卡片和蓝幕在原地淡掉，约 0.15 秒后瞬间切成首页 */
+.result.show.leaving { opacity: 0; pointer-events: none; transition: opacity .2s ease-in; }
+
+.result-home {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: #f2f5ff;
+  cursor: pointer;
+}
+.result-home svg { width: 22px; height: 22px; }
+.result-home:active { background: rgba(255, 255, 255, .12); }
+.result-home:focus-visible { outline: 3px solid #ffb347; }
+
+.result-label { padding: 0 34px; font-size: 16px; font-weight: 700; }
+.result-score { margin-top: 2px; line-height: 1.1; }
+.result-score span { font-size: 50px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.result-best {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: #1d2a4d;
+  color: #8ec1ff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.result-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+.result-stats div { display: flex; flex-direction: column; gap: 3px; padding: 9px 4px; border-radius: 14px; background: #1b2444; }
+.result-stats span { font-size: 11px; color: rgba(242, 245, 255, .7); }
+.result-stats b { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.result .primary-btn {
+  margin-top: 14px;
+  width: 100%;
+  height: 50px;
+  opacity: .55;                    /* 刚出现的 0.6 秒内不响应点击，先显示成半透明 */
+  transition: opacity .2s ease, transform .08s ease, box-shadow .08s ease;
+}
+.result.armed .primary-btn { opacity: 1; }
+
+/* ---------- 新手提示 ---------- */
+.tap-hint {
+  /* 照录屏：左边、连击牌下面一行的深色小牌，文字跟着操作换；出现是瞬间的，消失 0.25 秒淡出 */
+  display: block;
+  width: fit-content;
+  margin-top: 10px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #17223f;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(20, 40, 90, .18);
+  text-shadow: none;
+  opacity: 0;
+  transition: opacity .25s linear;
+}
+.tap-hint.show { opacity: 1; transition: none; }
+.tap-hint.plus::before { content: '+'; margin-right: 8px; color: #4ed07a; font-weight: 900; }
+
+/* ---------- 矮屏（小手机、电脑矮窗口）：结算卡片收紧 ---------- */
+@media (max-height: 620px) {
+  .start { padding-top: calc(env(safe-area-inset-top, 0px) + 7vh); }
+  .subtitle { margin-top: 12px; }
+  .primary-btn { margin-top: 14px; height: 46px; }
+  .result-card { padding: 20px 16px 14px; }   /* 顶部留出“新纪录”角标的位置 */
+  .result-score span { font-size: 46px; }
+  .result-title { margin-top: 4px; font-size: 14px; }
+  .result-stats { margin-top: 10px; padding: 8px 6px; }
+  .result-stats b { font-size: 18px; }
+  .result-best { margin-top: 6px; }
+  .result .primary-btn { margin-top: 10px; height: 44px; }
+}
+
+/* ---------- 手机横屏：结算卡片放右边，塔在左边 ---------- */
+@media (orientation: landscape) and (max-height: 520px) {
+  .start { padding-top: calc(env(safe-area-inset-top, 0px) + 4vh); }
+  .title { font-size: 38px; }
+  .subtitle { margin-top: 8px; font-size: 14px; line-height: 1.5; }
+  .start-best { margin-top: 6px; }
+  .primary-btn { margin-top: 10px; height: 42px; font-size: 16px; }
+  .result {
+    align-items: center;
+    justify-content: flex-end;
+    padding: 12px calc(env(safe-area-inset-right, 0px) + 20px) 12px 12px;
+    background: linear-gradient(90deg, rgba(10, 20, 50, 0) 40%, rgba(10, 20, 50, .3));
+  }
+  .result-card { width: min(320px, 46vw); transform: translateX(28px) scale(.97); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .primary-btn.pulse { animation: none; }
+  .confetti { display: none; }
+  .zone.show .zone-card > * { animation-duration: .01s; animation-delay: 0s; }
+}
