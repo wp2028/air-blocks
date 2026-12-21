@@ -19,7 +19,7 @@
   const TAU = Math.PI * 2;
   const KX = 0.36, KY = 0.26;    // 斜视角：纵深方向在屏幕上往右上偏
   const CYL_E = 0.22;            // 圆柱顶面椭圆的扁度（录屏里约 0.2）
-  const BEVEL = 4.5;             // 积木棱角的圆角半径
+  const BEVEL = 6;               // 积木棱角的圆角半径
   const PAD = 2;                 // 积木位图四周留白
   const AMP = 106;               // 左右摇摆的幅度（录屏约为屏幕宽度的 0.27，一致）
   const GAP = 120;               // 摇摆时积木底部离塔顶的高度（录屏约 120 像素）
@@ -43,6 +43,14 @@
   const WOB_K = 0.36, WOB_MAX = 0.21;   // 歪多少（弧度）：探出越多歪得越多，封顶约 12°
   const WOB_UP = 0.36, WOB_DOWN = 0.42, WOB_REB1 = 0.2, WOB_REB2 = 0.33;
   const WOB_DUR = 1.5;           // 晃动最长持续多久（含余晃）
+  // 整座塔的摇晃（录屏里没有，是我们加的）：叠得越高、重心越靠边，塔顶左右晃得越大，落点跟着动。
+  // 只影响落点和画面，倒不倒仍然只按重心算。塔弯成一条平滑的弧：某个高度挪开多少 ∝ (高度 / 塔高)²，每块顺着弧转一点
+  const SWAY_FROM = 6;           // 叠到第几层开始晃
+  const SWAY_FULL = 36;          // 叠到这一层晃到 SWAY_A
+  const SWAY_A = 15;             // 塔顶往左右各晃多少（世界单位，不算重心靠边多出来的）
+  const SWAY_LEAN = 1;           // 重心快要超出接触范围时，晃动再大这么多倍（1 = 翻一倍）
+  const SWAY_T0 = 2.2, SWAY_DT = 0.025;   // 晃一个来回的秒数：塔越高摆得越慢
+  const SWAY_EASE = 0.8;         // 幅度往新目标靠拢的快慢（每秒）
   const GROUND_HALF = 168;       // 浮空岛顶面能承重的半宽
   const ISLAND_DEPTH = 200;      // 浮空岛底部到草地的深度
   const RESTART_GUARD = 600;     // 结算卡片出现后多久才允许重开（防止连点误触）
@@ -240,22 +248,15 @@
   }
   const FIRST_COLOR = 0;           // 第一块用砖红色（录屏如此），在浅色天空上醒目
   const WHITE = [255, 255, 255], DARK = [44, 34, 70], BAND_DARK = [128, 100, 86];
-  // 一种颜色在各个面、圆角棱和圆柱各处的明暗（参照录屏：顶面约为正面的 1.2 倍亮，侧面约 0.8 倍）
+  // 一种颜色朝六个方向时的明暗（参照录屏：顶面约为正面的 1.2 倍亮，侧面约 0.8 倍）。
+  // 光从左上前方来：朝左的圆角略亮，朝下的圆角略暗，朝后的只在轮廓边上露一点。
+  // cube 按 前、上、右、左、下、后 的顺序排，每个方向 RGB 三个数，逐像素上色时用
   function shadeSet(c) {
-    const w = (t) => hex(mixArr(c, WHITE, t)), d = (t) => hex(mixArr(c, DARK, t));
-    return {
-      base: hex(c), top: w(0.26), side: d(0.25),
-      topClear: 'rgba(' + mixArr(c, WHITE, 0.26).map(Math.round).join(',') + ',0)',
-      ft1: w(0.14), ft2: w(0.4),        // 前上棱：从正面过渡到顶面，靠近顶面有一道亮光
-      fr1: w(0.07), fr2: d(0.3),       // 前右竖棱：先一条细亮线，再略暗，过渡到侧面
-      tr1: w(0.32),                     // 顶右棱
-      rimL: d(0.1), rimB: d(0.22), rimSB: d(0.38), rimTL: w(0.16), rimTB: w(0.2), rimSK: d(0.3),
-      cFBL: d(0.13), cFBR: d(0.27), cSBB: d(0.34), cTBR: w(0.06), cTBL: w(0.2), cFTL: w(0.22),
-      cyl: [w(0.13), w(0.06), hex(c), d(0.05), d(0.13), d(0.24)],   // 圆柱身子：左边受光，往右渐暗
-      rim1: [w(0.24), w(0.14), d(0.1)],  // 圆柱顶边的圆肩，从外圈到顶面
-      rim2: [w(0.38), w(0.3), w(0.1)],
-      rim3: [w(0.32), w(0.27), w(0.17)],
-    };
+    const cube = new Float64Array(18);
+    const dirs = [c, mixArr(c, WHITE, 0.26), mixArr(c, DARK, 0.25), mixArr(c, WHITE, 0.1), mixArr(c, DARK, 0.2), mixArr(c, DARK, 0.1)];
+    for (let i = 0; i < 6; i++) cube.set(dirs[i], i * 3);
+    // base / top / side 给镜头拉远时的简化画法用
+    return { base: hex(c), top: hex(dirs[1]), side: hex(dirs[2]), cube };
   }
   const COLORS = PALETTE.map((c) => {
     const set = shadeSet(c);
@@ -604,185 +605,351 @@
   }
 
   // ---------- 积木位图：圆角长方体 / 圆柱 ----------
-  // 照录屏里的积木来画：平的面 + 每条棱一段圆角过渡 + 角上一小块，没有描边；
-  // 光从左上前方来，最后整体再叠一层很淡的明暗渐变。只在生成位图时运行，不在每帧里。
-  // 世界坐标：x 向右，y 向上，z 向里（离开屏幕）；投影到位图上是 (x + KX·z, y + KY·z)
-  const DEG = Math.PI / 180;
-  // 外沿的圆角棱只看得到一部分：法线转到和视线垂直就到了轮廓线
-  const VA_L = Math.atan(1 / KX) / DEG, VA_B = Math.atan(1 / KY) / DEG, VA_SB = Math.atan(KX / KY) / DEG;
-  const VA_TL = Math.atan(KY / KX) / DEG, VA_TB = Math.atan(KY) / DEG, VA_SK = Math.atan(KX) / DEG;
-  const N_F = [0, 0, -1], N_T = [0, 1, 0], N_S = [1, 0, 0], N_L = [-1, 0, 0], N_B = [0, -1, 0], N_K = [0, 0, 1];
-  const prjX = (x, z) => x + KX * z;
-  const prjY = (y, z) => y + KY * z;
-
-  function bxDot(c, x, y, z, r, col) {
-    c.fillStyle = col;
-    c.beginPath(); c.arc(prjX(x, z), prjY(y, z), r, 0, TAU); c.fill();
-  }
-
-  function bxTri(c, ax, ay, bx, by, cx, cy) {
-    c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.lineTo(cx, cy); c.closePath(); c.fill();
-  }
-
-  function bxQuad(c, ax, ay, bx, by, cx, cy, dx, dy) {
-    c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.lineTo(cx, cy); c.lineTo(dx, dy); c.closePath(); c.fill();
-  }
-
-  // 一条圆角棱：轴线从 a 到 b，法线从 u 转向 v，转到 tm 度为止；stops 是 [角度, 颜色, 角度, 颜色…]。
-  // e0 / e1：往两边多盖一点（盖进相邻的平面），接缝处就不会透出底色；外轮廓那一侧不加
-  function bevelStrip(c, a, b, u, v, r, tm, stops, e0, e1) {
-    const ct = Math.cos(tm * DEG), st = Math.sin(tm * DEG);
-    const ox0 = r * u[0], oy0 = r * u[1], oz0 = r * u[2];
-    const ox1 = r * (u[0] * ct + v[0] * st), oy1 = r * (u[1] * ct + v[1] * st), oz1 = r * (u[2] * ct + v[2] * st);
-    const ax = prjX(a[0], a[2]), ay = prjY(a[1], a[2]), bx = prjX(b[0], b[2]), by = prjY(b[1], b[2]);
-    const dl = Math.hypot(bx - ax, by - ay);
-    if (dl < 1e-3) return;
-    let gx = -(by - ay) / dl, gy = (bx - ax) / dl;     // 屏幕上垂直于棱的方向
-    const p0x = prjX(ox0, oz0), p0y = prjY(oy0, oz0), p1x = prjX(ox1, oz1), p1y = prjY(oy1, oz1);
-    let L = (p1x - p0x) * gx + (p1y - p0y) * gy;
-    if (L < 0) { gx = -gx; gy = -gy; L = -L; }
-    if (L < 1e-3) return;
-    const sx = ax + p0x, sy = ay + p0y;
-    const g = c.createLinearGradient(sx, sy, sx + gx * L, sy + gy * L);
-    let last = 0;
-    for (let i = 0; i < stops.length; i += 2) {
-      const t = stops[i] * DEG, cs = Math.cos(t), sn = Math.sin(t);
-      const ox = r * (u[0] * cs + v[0] * sn), oy = r * (u[1] * cs + v[1] * sn), oz = r * (u[2] * cs + v[2] * sn);
-      let f = ((prjX(ox, oz) - p0x) * gx + (prjY(oy, oz) - p0y) * gy) / L;
-      f = f < last ? last : f > 1 ? 1 : f;
-      last = f;
-      g.addColorStop(f, stops[i + 1]);
-    }
-    c.fillStyle = g;
-    bxQuad(c,
-      ax + p0x - gx * e0, ay + p0y - gy * e0,
-      bx + p0x - gx * e0, by + p0y - gy * e0,
-      bx + p1x + gx * e1, by + p1y + gy * e1,
-      ax + p1x + gx * e1, ay + p1y + gy * e1);
-  }
+  // 圆角处逐个像素算：顺着视线找到圆角体表面上的那一点，按那一点的朝向上色；平的面直接填色，
+  // 最后按精确的圆角轮廓裁出柔和的边。棱、角、圆柱的上下圆边都用同一个上色公式，颜色连续过渡，
+  // 没有拼接缝，也不描边。只在生成位图时运行，不在每帧里。
+  // 世界坐标：x 向右，y 向上，z 向里（离开屏幕）。长方体投影到位图上是 (x + KX·z, y + KY·z)；
+  // 圆柱照录屏是正对着看、顶面是摆正的扁椭圆，投影是 (x, y + CYL_E·z)
+  const SHEEN = 0.24;                       // 朝左前上方的圆角处叠一层柔光，显得圆润
+  const SHEEN_X = -0.5, SHEEN_Z = -0.866;   // 柔光偏向的水平方向：左前方
+  const HIT_EPS = 0.01;                     // 离表面这么近就算打中（世界单位，远小于一个像素）
+  const BANDS = { band: [0.4, 0.6], stripe: [0.3, 0.4, 0.6, 0.7], cylband: [0.38, 0.6], disc: [0.3, 0.41, 0.6, 0.71] };
+  // 长方体的投影下，圆角上的球投出来是个斜椭圆；BOX_A 把单位圆变成这个椭圆（对称矩阵 [[a, b], [b, d]]）
+  const BOX_A = (function () {
+    const a = 1 + KX * KX, b = KX * KY, d = 1 + KY * KY;
+    const sd = Math.sqrt(a * d - b * b), t = Math.sqrt(a + d + 2 * sd);
+    return { a: (a + sd) / t, b: b / t, d: (d + sd) / t };
+  })();
+  const CYL_S = Math.sqrt(1 + CYL_E * CYL_E);   // 圆柱的投影下，球投出来竖着拉长这么多
 
   function boxBevel(b) {
     return Math.min(BEVEL, b.h * 0.2, b.w * 0.2, b.d * 0.2);
-  }
-
-  function paintBox(c, b, s) {
-    const r = boxBevel(b), e = 0.4;
-    const W2 = b.w / 2, D2 = b.d / 2, H = b.h;
-    const xa = -W2 + r, xb = W2 - r, ya = r, yb = H - r, za = -D2 + r, zb = D2 - r;
-    // 外轮廓：把内盒的六边形描一圈 2r 宽的圆头线，正好是圆角长方体的外形
-    c.fillStyle = s.base;
-    c.strokeStyle = s.base;
-    c.lineWidth = 2 * r;
-    c.lineJoin = 'round';
-    c.beginPath();
-    c.moveTo(prjX(xa, za), prjY(ya, za)); c.lineTo(prjX(xb, za), prjY(ya, za)); c.lineTo(prjX(xb, zb), prjY(ya, zb));
-    c.lineTo(prjX(xb, zb), prjY(yb, zb)); c.lineTo(prjX(xa, zb), prjY(yb, zb)); c.lineTo(prjX(xa, za), prjY(yb, za));
-    c.closePath(); c.fill(); c.stroke();
-    // 七个看得见的角
-    bxDot(c, xa, ya, za, r, s.cFBL); bxDot(c, xb, ya, za, r, s.cFBR); bxDot(c, xb, ya, zb, r, s.cSBB);
-    bxDot(c, xb, yb, zb, r, s.cTBR); bxDot(c, xa, yb, zb, r, s.cTBL); bxDot(c, xa, yb, za, r, s.cFTL);
-    // 三个平面
-    c.fillStyle = s.base;
-    c.fillRect(prjX(xa, -D2), prjY(ya, -D2), xb - xa, yb - ya);
-    c.fillStyle = s.top;
-    bxQuad(c, prjX(xa, za), prjY(H, za), prjX(xb, za), prjY(H, za), prjX(xb, zb), prjY(H, zb), prjX(xa, zb), prjY(H, zb));
-    c.fillStyle = s.side;
-    bxQuad(c, prjX(W2, za), prjY(ya, za), prjX(W2, zb), prjY(ya, zb), prjX(W2, zb), prjY(yb, zb), prjX(W2, za), prjY(yb, za));
-    // 正面、顶面、侧面三条棱交汇的角：先按竖棱的颜色从左到右过渡，再从顶上淡入顶面的颜色
-    const ax = prjX(xb, za - r), ay = prjY(yb, za - r);      // 正面那一点
-    const bx = prjX(xb, za), by = prjY(yb + r, za);          // 顶面那一点
-    const cx = prjX(xb + r, za), cy = prjY(yb, za);          // 侧面那一点
-    const mx = (ax + bx + cx) / 3, my = (ay + by + cy) / 3, k = 1.35;   // 三角形略放大，盖住和三条棱的接缝
-    const g1 = c.createLinearGradient(ax, 0, cx, 0);
-    g1.addColorStop(0, s.base);
-    g1.addColorStop(Math.min(1, (r * Math.sin(14 * DEG) + KX * r * (1 - Math.cos(14 * DEG))) / (cx - ax)), s.fr1);
-    g1.addColorStop(Math.min(1, (r * Math.sin(55 * DEG) + KX * r * (1 - Math.cos(55 * DEG))) / (cx - ax)), s.fr2);
-    g1.addColorStop(1, s.side);
-    c.fillStyle = g1;
-    bxTri(c, mx + (ax - mx) * k, my + (ay - my) * k, mx + (bx - mx) * k, my + (by - my) * k, mx + (cx - mx) * k, my + (cy - my) * k);
-    const g2 = c.createLinearGradient(bx, by, (ax + cx) / 2, (ay + cy) / 2);
-    g2.addColorStop(0, s.top);
-    g2.addColorStop(1, s.topClear);
-    c.fillStyle = g2;
-    bxTri(c, mx + (ax - mx) * k, my + (ay - my) * k, mx + (bx - mx) * k, my + (by - my) * k, mx + (cx - mx) * k, my + (cy - my) * k);
-    // 三条朝外的棱：正面→顶面有一道亮光，正面→侧面先亮后暗，顶面→侧面
-    bevelStrip(c, [xa, yb, za], [xb, yb, za], N_F, N_T, r, 90, [0, s.base, 35, s.ft1, 68, s.ft2, 90, s.top], e, e);
-    bevelStrip(c, [xb, ya, za], [xb, yb, za], N_F, N_S, r, 90, [0, s.base, 14, s.fr1, 55, s.fr2, 90, s.side], e, e);
-    bevelStrip(c, [xb, yb, za], [xb, yb, zb], N_T, N_S, r, 90, [0, s.top, 40, s.tr1, 90, s.side], e, e);
-    // 外沿的棱：转向背光的一侧，略暗或略亮一点
-    bevelStrip(c, [xa, ya, za], [xa, yb, za], N_F, N_L, r, VA_L, [0, s.base, VA_L, s.rimL], e, 0);
-    bevelStrip(c, [xa, ya, za], [xb, ya, za], N_F, N_B, r, VA_B, [0, s.base, VA_B, s.rimB], e, 0);
-    bevelStrip(c, [xb, ya, za], [xb, ya, zb], N_S, N_B, r, VA_SB, [0, s.side, VA_SB, s.rimSB], e, 0);
-    bevelStrip(c, [xa, yb, za], [xa, yb, zb], N_T, N_L, r, VA_TL, [0, s.top, VA_TL, s.rimTL], e, 0);
-    bevelStrip(c, [xa, yb, zb], [xb, yb, zb], N_T, N_K, r, VA_TB, [0, s.top, VA_TB, s.rimTB], e, 0);
-    bevelStrip(c, [xb, ya, zb], [xb, yb, zb], N_S, N_K, r, VA_SK, [0, s.side, VA_SK, s.rimSK], e, 0);
-  }
-
-  // 条纹：只在条纹那一段里，用另一种颜色把整块再画一遍，圆角棱和明暗都跟着走
-  function boxBand(c, b, f0, f1, s) {
-    const D2 = b.d / 2, W2 = b.w / 2, b0 = b.h * f0, b1 = b.h * f1, m = 3;
-    c.save();
-    c.beginPath();
-    c.moveTo(-W2 - KX * D2 - m, b0 - KY * D2); c.lineTo(W2 - KX * D2, b0 - KY * D2);
-    c.lineTo(W2 + KX * (D2 + m), b0 + KY * (D2 + m)); c.lineTo(W2 + KX * (D2 + m), b1 + KY * (D2 + m));
-    c.lineTo(W2 - KX * D2, b1 - KY * D2); c.lineTo(-W2 - KX * D2 - m, b1 - KY * D2);
-    c.closePath();
-    c.clip();
-    paintBox(c, b, s);
-    c.restore();
-  }
-
-  function drawBoxShape(c, b) {
-    paintBox(c, b, b.col);
-    if (b.type === 'band') boxBand(c, b, 0.4, 0.6, b.col.band);
-    else if (b.type === 'stripe') {
-      boxBand(c, b, 0.3, 0.4, b.col.groove);
-      boxBand(c, b, 0.6, 0.7, b.col.groove);
-    }
-  }
-
-  const CYL_STOPS = [null, null, null, [0, 0.45, 1], null, null, [0, 0.22, 0.48, 0.72, 0.88, 1]];
-  function cylGrad(c, r, cols) {
-    const g = c.createLinearGradient(-r, 0, r, 0);
-    const st = CYL_STOPS[cols.length];
-    for (let i = 0; i < cols.length; i++) g.addColorStop(st[i], cols[i]);
-    return g;
-  }
-
-  // 圆柱侧面从高度 y0 到 y1 的一段（看得见的前半圈），横向渐变：左边受光，往右渐暗
-  function paintCylBody(c, r, y0, y1, cols) {
-    c.fillStyle = cylGrad(c, r, cols);
-    c.beginPath();
-    c.moveTo(-r, y1);
-    c.lineTo(-r, y0);
-    c.ellipse(0, y0, r, CYL_E * r, 0, Math.PI, TAU, false);
-    c.lineTo(r, y1);
-    c.ellipse(0, y1, r, CYL_E * r, 0, TAU, Math.PI, true);
-    c.closePath();
-    c.fill();
   }
 
   function cylBevel(b) {
     return Math.min(BEVEL, b.h * 0.2, b.w * 0.1);
   }
 
-  function drawCylShape(c, b) {
-    const s = b.col, r = b.w / 2, H = b.h;
-    const rr = cylBevel(b);
-    paintCylBody(c, r, 0, H - rr, s.cyl);
-    if (b.type === 'cylband') paintCylBody(c, r, H * 0.38, H * 0.6, s.band.cyl);
-    else if (b.type === 'disc') {
-      paintCylBody(c, r, H * 0.3, H * 0.41, s.groove.cyl);
-      paintCylBody(c, r, H * 0.6, H * 0.71, s.groove.cyl);
+  // 当前这块积木的几何（生成位图时填一次）：长方体的内核盒子 [ax,bx]×[ay,by]×[az,bz]，
+  // 圆柱的内核半径 R0、高度 [y0, y1]、外半径 R；r 是往外鼓的圆角半径
+  const RG = { ax: 0, bx: 0, ay: 0, by: 0, az: 0, bz: 0, R0: 0, R: 0, y0: 0, y1: 0, r: 0 };
+  // 求交结果：表面朝向 x、y、z 和命中点的高度
+  const HIT = new Float64Array(4);
+
+  // 圆角长方体 = 内核盒子往外鼓 r。视线是 (X − KX·t, Y − KY·t, t)。打在三个平面上的直接算出来；
+  // 其余的先求进外包盒的 t，再用牛顿法往里推到“离内核正好 r”的那一点。
+  // 离内核的距离沿视线是凸函数，从外面往里推不会冲过头
+  function castBox(X, Y) {
+    const g = RG, r = g.r;
+    const zf = g.az - r, yt = g.by + r, xs = g.bx + r;
+    let x = X - KX * zf, y = Y - KY * zf, t;
+    if (x >= g.ax && x <= g.bx && y >= g.ay && y <= g.by) {
+      HIT[0] = 0; HIT[1] = 0; HIT[2] = -1; HIT[3] = y;
+      return true;
     }
-    // 顶边的圆肩：五圈椭圆从外到内、从低到高叠上去，最后一圈就是平的顶面
-    for (let i = 0; i <= 4; i++) {
-      const a = i / 4 * Math.PI / 2;
-      const rho = r - rr + rr * Math.cos(a), y = H - rr + rr * Math.sin(a);
-      c.fillStyle = i === 0 ? cylGrad(c, rho, s.cyl) : i === 1 ? cylGrad(c, rho, s.rim1)
-        : i === 2 ? cylGrad(c, rho, s.rim2) : i === 3 ? cylGrad(c, rho, s.rim3) : s.top;
-      c.beginPath(); c.ellipse(0, y, rho, CYL_E * rho, 0, 0, TAU); c.fill();
+    t = (Y - yt) / KY;
+    x = X - KX * t;
+    if (t >= g.az && t <= g.bz && x >= g.ax && x <= g.bx) {
+      HIT[0] = 0; HIT[1] = 1; HIT[2] = 0; HIT[3] = yt;
+      return true;
     }
+    t = (X - xs) / KX;
+    y = Y - KY * t;
+    if (t >= g.az && t <= g.bz && y >= g.ay && y <= g.by) {
+      HIT[0] = 1; HIT[1] = 0; HIT[2] = 0; HIT[3] = y;
+      return true;
+    }
+    let t0 = zf, t1 = g.bz + r, a = (X - xs) / KX, c = (X - g.ax + r) / KX;
+    if (a > t0) t0 = a;
+    if (c < t1) t1 = c;
+    a = (Y - yt) / KY; c = (Y - g.ay + r) / KY;
+    if (a > t0) t0 = a;
+    if (c < t1) t1 = c;
+    if (t0 > t1) return false;
+    t = t0;
+    for (let i = 0; i < 24; i++) {
+      x = X - KX * t; y = Y - KY * t;
+      const vx = x < g.ax ? x - g.ax : x > g.bx ? x - g.bx : 0;
+      const vy = y < g.ay ? y - g.ay : y > g.by ? y - g.by : 0;
+      const vz = t < g.az ? t - g.az : t > g.bz ? t - g.bz : 0;
+      const dist = Math.sqrt(vx * vx + vy * vy + vz * vz);
+      const f = dist - r;
+      if (f < HIT_EPS) {
+        HIT[0] = vx / dist; HIT[1] = vy / dist; HIT[2] = vz / dist; HIT[3] = y;
+        return true;
+      }
+      const fp = (vz - KX * vx - KY * vy) / dist;
+      if (fp > -1e-9) return false;          // 已经过了离内核最近的地方还没碰到：擦边而过
+      t -= f / fp;
+      if (t > t1) return false;
+    }
+    return false;
+  }
+
+  // 圆柱 = 半径 R0、高度 [y0, y1] 的内核圆柱往外鼓 r，上下两圈边都是圆的。视线是 (X, Y − CYL_E·t, t)
+  function castCyl(X, Y) {
+    const g = RG, r = g.r, R = g.R, R0 = g.R0, e = CYL_E;
+    const x2 = X * X;
+    if (x2 >= R * R) return false;
+    const zr = Math.sqrt(R * R - x2), yt = g.y1 + r;
+    const a = (Y - yt) / e;
+    if (x2 + a * a <= R0 * R0) {
+      HIT[0] = 0; HIT[1] = 1; HIT[2] = 0; HIT[3] = yt;
+      return true;
+    }
+    const yf = Y + e * zr;
+    if (yf >= g.y0 && yf <= g.y1) {
+      HIT[0] = X / R; HIT[1] = 0; HIT[2] = -zr / R; HIT[3] = yf;
+      return true;
+    }
+    let t0 = -zr, t1 = zr;
+    const c = (Y - g.y0 + r) / e;
+    if (a > t0) t0 = a;
+    if (c < t1) t1 = c;
+    if (t0 > t1) return false;
+    let t = t0;
+    for (let i = 0; i < 24; i++) {
+      const y = Y - e * t;
+      const rho = Math.sqrt(x2 + t * t);
+      const dr = rho > R0 ? rho - R0 : 0;
+      const vy = y < g.y0 ? y - g.y0 : y > g.y1 ? y - g.y1 : 0;
+      const dist = Math.sqrt(dr * dr + vy * vy);
+      const f = dist - r;
+      if (f < HIT_EPS) {
+        const q = rho > 1e-9 ? dr / (rho * dist) : 0;
+        HIT[0] = X * q; HIT[1] = vy / dist; HIT[2] = t * q; HIT[3] = y;
+        return true;
+      }
+      const fp = ((rho > 1e-9 ? dr * t / rho : 0) - e * vy) / dist;
+      if (fp > -1e-9) return false;
+      t -= f / fp;
+      if (t > t1) return false;
+    }
+    return false;
+  }
+
+  // 按表面朝向上色：前、上、右、左、下、后六个方向各一种颜色，按法线各分量的平方混合
+  // （正好是平面时就是那个面的颜色，圆角处平滑过渡），朝左前上方的圆角处再叠一层柔光
+  const OUT = new Float64Array(3);   // 上色结果 RGB
+  function shade(cube, nx, ny, nz) {
+    const ax = nx * nx, ay = ny * ny, az = nz * nz;
+    const ix = nx > 0 ? 6 : 9, iy = ny > 0 ? 3 : 12, iz = nz > 0 ? 15 : 0;
+    let r = ax * cube[ix] + ay * cube[iy] + az * cube[iz];
+    let g = ax * cube[ix + 1] + ay * cube[iy + 1] + az * cube[iz + 1];
+    let b = ax * cube[ix + 2] + ay * cube[iy + 2] + az * cube[iz + 2];
+    const hh = ax + az;
+    if (ny > 0 && hh > 1e-6) {
+      const f = 0.5 + 0.5 * (nx * SHEEN_X + nz * SHEEN_Z) / Math.sqrt(hh);
+      const sh = SHEEN * 4 * ay * hh * f * f;
+      r += (255 - r) * sh; g += (255 - g) * sh; b += (255 - b) * sh;
+    }
+    OUT[0] = r; OUT[1] = g; OUT[2] = b;
+  }
+
+  // 视线 (X, Y) 打到积木上就算出颜色放进 OUT；条纹按命中点的高度换颜色，边界按像素大小柔化
+  function sampleBlock(cyl, cube, bandCube, bands, k, X, Y) {
+    if (!(cyl ? castCyl(X, Y) : castBox(X, Y))) return false;
+    shade(cube, HIT[0], HIT[1], HIT[2]);
+    if (bands) {
+      let w = 0;
+      for (let i = 0; i < bands.length; i += 2) {
+        const v = Math.min(clamp01((HIT[3] - bands[i]) * k + 0.5), clamp01((bands[i + 1] - HIT[3]) * k + 0.5));
+        if (v > w) w = v;
+      }
+      if (w > 0) {
+        const r = OUT[0], g = OUT[1], b = OUT[2];
+        shade(bandCube, HIT[0], HIT[1], HIT[2]);
+        OUT[0] = r + (OUT[0] - r) * w; OUT[1] = g + (OUT[1] - g) * w; OUT[2] = b + (OUT[2] - b) * w;
+      }
+    }
+    return true;
+  }
+
+  // 圆柱身子的横向渐变：按法线逐段取色，和逐像素算的颜色一致
+  function cylBodyGrad(c, cube, R) {
+    const g = c.createLinearGradient(-R, 0, R, 0), n = 16;
+    for (let i = 0; i <= n; i++) {
+      const nx = i / n * 2 - 1;
+      shade(cube, nx, 0, -Math.sqrt(1 - nx * nx));
+      g.addColorStop(i / n, `rgb(${Math.round(OUT[0])},${Math.round(OUT[1])},${Math.round(OUT[2])})`);
+    }
+    return g;
+  }
+
+  // 凸多边形（逆时针排的点）往外扩 r：每条边平移出去，拐角用圆弧连上
+  function offsetPath(c, pts, r) {
+    const m = pts.length;
+    c.beginPath();
+    for (let i = 0; i < m; i += 2) {
+      const px = pts[i], py = pts[i + 1];
+      const ax = pts[(i - 2 + m) % m], ay = pts[(i - 1 + m) % m];
+      const bx = pts[(i + 2) % m], by = pts[(i + 3) % m];
+      const a0 = Math.atan2(ax - px, py - ay);
+      let a1 = Math.atan2(px - bx, by - py);
+      if (a1 < a0) a1 += TAU;
+      c.arc(px, py, r, a0, a1, false);
+    }
+    c.closePath();
+  }
+
+  // 每一行里平的面占的那几段（按 X 从小到大），这些像素直接填色，不用逐个算
+  const SKIP = new Float64Array(8);
+  function sortSkips(n) {
+    for (let i = 2; i < n; i += 2) {
+      for (let j = i; j > 0 && SKIP[j] < SKIP[j - 2]; j -= 2) {
+        const a = SKIP[j], b = SKIP[j + 1];
+        SKIP[j] = SKIP[j - 2]; SKIP[j + 1] = SKIP[j - 1]; SKIP[j - 2] = a; SKIP[j - 1] = b;
+      }
+    }
+  }
+
+  function rasterBlock(cv, b, k) {
+    const g = RG, inv = 1 / k, mu = 2 * inv;   // mu：平面留出两个像素的边，交给逐像素去算
+    const W2 = b.w / 2, D2 = b.d / 2, H = b.h, cyl = b.cyl;
+    const r = cyl ? cylBevel(b) : boxBevel(b);
+    // 求交用的圆角体往外多鼓一个像素：轮廓外那圈像素也有颜色，最后再按真实轮廓裁出柔和的边
+    g.r = r + inv;
+    if (cyl) {
+      g.R0 = W2 - r; g.R = W2 + inv; g.y0 = r; g.y1 = H - r;
+    } else {
+      g.ax = -W2 + r; g.bx = W2 - r; g.ay = r; g.by = H - r; g.az = -D2 + r; g.bz = D2 - r;
+    }
+    const s = b.col, cube = s.cube, frac = BANDS[b.type];
+    const bandSet = frac ? (b.type === 'band' || b.type === 'cylband' ? s.band : s.groove) : null;
+    const bands = frac ? frac.map((f) => f * H) : null;
+    const bandCube = bandSet ? bandSet.cube : null;
+
+    const Wp = cv.width, Hp = cv.height;
+    const c = cv.getContext('2d');
+    const img = c.createImageData(Wp, Hp), px = img.data;
+    for (let j = 0; j < Hp; j++) {
+      const Y = b.th - (j + 0.5) * inv;
+      let xl, xr, n = 0;
+      if (cyl) {
+        xl = -g.R; xr = g.R;
+        const ry = CYL_E * g.R0 - mu, rx = g.R0 - mu, dy = Y - H;
+        if (ry > 0 && rx > 0 && dy > -ry && dy < ry) {
+          const q = rx * Math.sqrt(1 - (dy / ry) * (dy / ry));
+          SKIP[n++] = -q; SKIP[n++] = q;
+        }
+        const slo = Math.max(0, (r + mu - Y) / CYL_E), shi = Math.min(W2, (H - r - mu - Y) / CYL_E);
+        if (shi >= slo) {
+          const xo = Math.sqrt(W2 * W2 - slo * slo), xi = Math.sqrt(W2 * W2 - shi * shi);
+          if (xi < inv) { SKIP[n++] = -xo; SKIP[n++] = xo; }
+          else { SKIP[n++] = -xo; SKIP[n++] = -xi; SKIP[n++] = xi; SKIP[n++] = xo; }
+        }
+      } else {
+        const zlo = Math.max(-D2 - inv, (Y - H - inv) / KY), zhi = Math.min(D2 + inv, (Y + inv) / KY);
+        if (zlo > zhi) continue;
+        xl = -W2 - inv + KX * zlo; xr = W2 + inv + KX * zhi;
+        const yf = Y + KY * D2;
+        if (yf >= g.ay + mu && yf <= g.by - mu) { SKIP[n++] = g.ax - KX * D2 + mu; SKIP[n++] = g.bx - KX * D2 - mu; }
+        const tt = (Y - H) / KY;
+        if (tt >= g.az + mu / KY && tt <= g.bz - mu / KY) { SKIP[n++] = g.ax + KX * tt + mu; SKIP[n++] = g.bx + KX * tt - mu; }
+        const tlo = Math.max(g.az + mu / KX, (Y - g.by + mu) / KY), thi = Math.min(g.bz - mu / KX, (Y - g.ay - mu) / KY);
+        if (thi >= tlo) { SKIP[n++] = W2 + KX * tlo; SKIP[n++] = W2 + KX * thi; }
+      }
+      sortSkips(n);
+      let i = Math.max(0, Math.floor((xl + b.lw) * k - 0.5));
+      const iEnd = Math.min(Wp - 1, Math.ceil((xr + b.lw) * k - 0.5));
+      let si = 0;
+      while (i <= iEnd) {
+        const X = (i + 0.5) * inv - b.lw;
+        if (si < n && X >= SKIP[si]) {
+          if (X <= SKIP[si + 1]) i = Math.max(i + 1, Math.floor((SKIP[si + 1] + b.lw) * k - 0.5) + 1);
+          si += 2;
+          continue;
+        }
+        if (sampleBlock(cyl, cube, bandCube, bands, k, X, Y)) {
+          const o = (j * Wp + i) * 4;
+          px[o] = OUT[0]; px[o + 1] = OUT[1]; px[o + 2] = OUT[2]; px[o + 3] = 255;
+        }
+        i++;
+      }
+    }
+    c.putImageData(img, 0, 0);
+    c.setTransform(k, 0, 0, -k, b.lw * k, b.th * k);   // 原点在积木底面中心，y 朝上
+
+    // 平的面垫在逐像素算好的颜色后面（destination-over 只填还空着的像素），先画的在前面
+    c.globalCompositeOperation = 'destination-over';
+    if (cyl) {
+      const R = W2, R0 = g.R0, m = 2 * inv;
+      c.fillStyle = s.top;
+      c.beginPath(); c.ellipse(0, H, R0, CYL_E * R0, 0, 0, TAU); c.fill();
+      if (bands) {
+        c.fillStyle = cylBodyGrad(c, bandCube, R);
+        for (let i = 0; i < bands.length; i += 2) {
+          const y0 = bands[i], y1 = bands[i + 1];
+          c.beginPath();
+          c.moveTo(-R - m, y0); c.lineTo(-R - m, y1); c.lineTo(-R, y1);
+          c.ellipse(0, y1, R, CYL_E * R, 0, Math.PI, TAU, false);
+          c.lineTo(R + m, y1); c.lineTo(R + m, y0); c.lineTo(R, y0);
+          c.ellipse(0, y0, R, CYL_E * R, 0, TAU, Math.PI, true);
+          c.closePath(); c.fill();
+        }
+      }
+      c.fillStyle = cylBodyGrad(c, cube, R);
+      c.fillRect(-R - m, -CYL_E * R - m, 2 * (R + m), H + CYL_E * R + m);
+    } else {
+      const xa = g.ax, xb = g.bx, ya = g.ay, yb = g.by, za = g.az, zb = g.bz;
+      if (bands) {
+        for (let i = 0; i < bands.length; i += 2) {
+          const y0 = bands[i], y1 = bands[i + 1];
+          c.fillStyle = bandSet.base;
+          c.fillRect(xa - KX * D2, y0 - KY * D2, xb - xa, y1 - y0);
+          c.fillStyle = bandSet.side;
+          c.beginPath();
+          c.moveTo(W2 + KX * za, y0 + KY * za); c.lineTo(W2 + KX * zb, y0 + KY * zb);
+          c.lineTo(W2 + KX * zb, y1 + KY * zb); c.lineTo(W2 + KX * za, y1 + KY * za);
+          c.closePath(); c.fill();
+        }
+      }
+      c.fillStyle = s.base;
+      c.fillRect(xa - KX * D2, ya - KY * D2, xb - xa, yb - ya);
+      c.fillStyle = s.top;
+      c.beginPath();
+      c.moveTo(xa + KX * za, H + KY * za); c.lineTo(xb + KX * za, H + KY * za);
+      c.lineTo(xb + KX * zb, H + KY * zb); c.lineTo(xa + KX * zb, H + KY * zb);
+      c.closePath(); c.fill();
+      c.fillStyle = s.side;
+      c.beginPath();
+      c.moveTo(W2 + KX * za, ya + KY * za); c.lineTo(W2 + KX * zb, ya + KY * zb);
+      c.lineTo(W2 + KX * zb, yb + KY * zb); c.lineTo(W2 + KX * za, yb + KY * za);
+      c.closePath(); c.fill();
+    }
+
+    // 按真实的圆角轮廓裁边：内核的投影往外扩一个“球的投影”（椭圆）。先把椭圆变回圆，扩完再变回来
+    c.globalCompositeOperation = 'destination-in';
+    c.fillStyle = '#000';
+    c.save();
+    let pts;
+    if (cyl) {
+      const R0 = g.R0, n = 24;
+      pts = [];
+      for (let i = 0; i <= n; i++) {
+        const a = i / n * Math.PI;
+        pts.push(R0 * Math.cos(a), (g.y1 + CYL_E * R0 * Math.sin(a)) / CYL_S);
+      }
+      for (let i = 0; i <= n; i++) {
+        const a = Math.PI + i / n * Math.PI;
+        pts.push(R0 * Math.cos(a), (g.y0 + CYL_E * R0 * Math.sin(a)) / CYL_S);
+      }
+      c.scale(1, CYL_S);
+    } else {
+      const A = BOX_A, det = A.a * A.d - A.b * A.b;
+      const xa = g.ax, xb = g.bx, ya = g.ay, yb = g.by, za = g.az, zb = g.bz;
+      const hexv = [xa, ya, za, xb, ya, za, xb, ya, zb, xb, yb, zb, xa, yb, zb, xa, yb, za];
+      pts = [];
+      for (let i = 0; i < 18; i += 3) {
+        const X = hexv[i] + KX * hexv[i + 2], Y = hexv[i + 1] + KY * hexv[i + 2];
+        pts.push((A.d * X - A.b * Y) / det, (A.a * Y - A.b * X) / det);
+      }
+      c.transform(A.a, A.b, A.b, A.d, 0, 0);
+    }
+    offsetPath(c, pts, r);
+    c.fill();
+    c.restore();
+    c.globalCompositeOperation = 'source-over';
   }
 
   // 整块再叠一层很淡的光：左上亮、右下暗，面上就不是死板的平涂
@@ -801,11 +968,8 @@
   function buildBlockSprite(b) {
     const k = spriteK;
     const cv = makeCanvas(b.ww * k, b.wh * k);
-    const c = cv.getContext('2d');
-    c.setTransform(k, 0, 0, -k, b.lw * k, b.th * k);   // 原点在积木底面中心，y 朝上
-    if (b.cyl) drawCylShape(c, b);
-    else drawBoxShape(c, b);
-    lightOverlay(c, b);
+    rasterBlock(cv, b, k);                  // 画完后坐标系停在积木底面中心，y 朝上
+    lightOverlay(cv.getContext('2d'), b);
     b.spr = cv;
     b.sprK = k;
     b.released = false;
@@ -918,6 +1082,8 @@
   let pendB = null, pendPts = 0, pendPrecise = false, pendWiden = false;   // 落地了、还没计分的那一块
   let accSound = 0;               // 计分那一刻要响的声音：1 变宽，2 连击
   let camTop = 0, camCX = CX;    // 镜头跟着的塔顶：落稳计分以后才更新
+  // 整塔摇晃：塔顶此刻往右挪了多少、幅度、相位、重心靠边的程度（0～1）、弯曲用的塔高（平滑地跟着塔顶）
+  let swU = 0, swA = 0, swPh = 0, swLean = 0, swH = 60;
   let score = 0, floors = 0, combo = 0, maxCombo = 0, perfects = 0;
   let best = parseInt(store.get(KEY_BEST, '0'), 10) || 0;
   let far = parseInt(store.get(KEY_FAR, '0'), 10) || 0;
@@ -937,6 +1103,9 @@
 
   const topSurface = () => { const n = tower.length; return n ? tower[n - 1].y + tower[n - 1].h : 0; };
   const topX = () => { const n = tower.length; return n ? tower[n - 1].x : CX; };
+  // 高度 y 处被摇晃挪开了多少（往右为正）。塔上积木的 x 都按不晃时记，画的时候和比较落点时再加上这个
+  const swayAt = (y) => { const r = y / swH; return swU * r * r; };
+  const topViewX = () => topX() + swayAt(topSurface());   // 塔顶中心此刻在画面上的位置
   // 摇摆和镜头的中心：跟着塔顶走一半，塔歪了积木也够得着
   // 录屏里镜头从不左右移动，摇摆中心始终在屏幕中线（塔叠歪了也一样，要自己等它摆到塔顶上方）
   const swingCenter = () => CX;
@@ -1028,6 +1197,7 @@
     effects.length = 0;
     pendB = null;
     camTop = 0; camCX = CX;
+    swU = 0; swA = 0; swPh = 0; swLean = 0; swH = 60;
     score = 0; floors = 0; combo = 0; maxCombo = 0; perfects = 0;
     zoneIdx = 0; spawnCount = 0; lastColor = -1; countT = -1;
     hideBanner();
@@ -1060,10 +1230,13 @@
 
   function dropAway(list, px, py, dir, tip, vy) {
     let M = 0, MX = 0, MY = 0, top = py;
+    let y0 = Infinity, y1 = -Infinity, x0 = Infinity, x1 = -Infinity;   // 这一段在画面上占的范围
     for (let i = 0; i < list.length; i++) {
       const b = list[i];
       M += b.mass; MX += b.mass * b.x; MY += b.mass * (b.y + b.h / 2);
       if (b.y + b.h > top) top = b.y + b.h;
+      y0 = Math.min(y0, b.y + b.yb); y1 = Math.max(y1, b.y + b.yt);
+      x0 = Math.min(x0, b.x - b.halfX); x1 = Math.max(x1, b.x + b.halfX);
     }
     const cx = MX / M, cy = MY / M;
     const k = Math.sqrt(65 / Math.max(65, top - py));   // 一整段一起倒时转得慢一些
@@ -1073,6 +1246,8 @@
       th: 0, om: tip ? dir * TIP_W0 * k : dir * 1.3,
       free: !tip, ft: tip ? 0 : TIP_RUB, tx: 0, ty: 0,
       vx: tip ? 0 : dir * 45, vy: tip ? 0 : -vy,
+      // 转动中心总在这一段的外框里，段上任何一点离它都不超过外框的长 + 宽；整段掉出画面才删
+      reach: (y1 - y0) + (x1 - x0),
     });
   }
 
@@ -1102,7 +1277,9 @@
     cur.falling = false;
     cur.pinned = false;
     cur.fade = 1;
-    let dx = cur.x - supX;
+    // 塔在晃：把落点换算成塔不晃时的坐标再比较（积木在画面上落在哪，就算落在塔顶的哪里）
+    const sw = swayAt(cur.y + cur.h / 2);
+    const dx = cur.x - sw - supX;
 
     // 完全没碰到塔顶：直接掉下去
     if (Math.abs(dx) >= supHalf + cur.w / 2 - 1) {
@@ -1111,6 +1288,7 @@
       gameOver();
       return;
     }
+    cur.x -= sw;
 
     const precise = Math.abs(dx) <= PRECISE_TOL;
     // 照录屏：精准 +3（不自动对正，落在哪就在哪），其余只要接住都 +2；第一块放到岛上没对准只有 +1
@@ -1118,7 +1296,8 @@
     tower.push(cur);
 
     // 稳不稳：从上往下累加重心，哪一层的重心超出它和下面那块的接触范围，这一层以上整段翻倒
-    let M = 0, MX = 0, failAt = -1, failDir = 0, failPivot = 0, topLo = 0, topHi = 0;
+    // 顺便算塔歪得多厉害：每一层的重心离接触范围中点多远（到边上为 1），按这一层以上占全塔的重量加权，取最大
+    let M = 0, MX = 0, failAt = -1, failDir = 0, failPivot = 0, topLo = 0, topHi = 0, leanM = 0;
     for (let i = tower.length - 1; i >= 0; i--) {
       const b = tower[i];
       M += b.mass;
@@ -1129,16 +1308,23 @@
       const hi = Math.min(b.x + b.w / 2, below ? below.x + below.w / 2 : CX + GROUND_HALF);
       if (i === tower.length - 1) { topLo = lo; topHi = hi; }
       if (X < lo || X > hi) { failAt = i; failDir = X > hi ? 1 : -1; failPivot = X > hi ? hi : lo; }
+      else if (hi > lo) {
+        const r = Math.abs(X - (lo + hi) / 2) / ((hi - lo) / 2);
+        if (r * M > leanM) leanM = r * M;
+      }
     }
     if (failAt >= 0) {
       combo = 0;
       const part = tower.splice(failAt);
       effects.push({ type: 2, x: cur.x, y: cur.y, w: cur.w, h: cur.h, t: 0, dur: 0.32, k: false, sp: null, sub2: null });
       sound.place();
-      dropAway(part, failPivot, part[0].y, failDir, true, 0);
+      // 翻下去的这一段换回画面上的位置（带上此刻的摇晃），之后按普通物体掉下去，画面不跳
+      for (let i = 0; i < part.length; i++) part[i].x += swayAt(part[i].y + part[i].h / 2);
+      dropAway(part, failPivot + swayAt(part[0].y), part[0].y, failDir, true, 0);
       gameOver(FAIL_CUE);
       return;
     }
+    swLean = leanM / M;
 
     if (precise) {
       combo++;
@@ -1451,6 +1637,18 @@
     time += dt;
     if (hintT > 0) { hintT -= dt; if (hintT <= 0) hideHint(); }
 
+    // 整塔摇晃：幅度慢慢跟上目标（随层数、重心靠边的程度变大；游戏结束后慢慢停下），塔越高摆得越慢
+    {
+      const grow = clamp01((floors - SWAY_FROM) / (SWAY_FULL - SWAY_FROM));
+      const target = mode === 'playing' ? SWAY_A * grow * (1 + SWAY_LEAN * swLean) : 0;
+      swA += (target - swA) * (1 - Math.exp(-dt * (mode === 'playing' ? SWAY_EASE : 1.6)));
+      if (target === 0 && swA < 0.01) swA = 0;
+      swPh += dt * TAU / (SWAY_T0 + SWAY_DT * floors);
+      if (swPh > TAU) swPh -= TAU;
+      swU = swA * Math.sin(swPh);
+      swH += (Math.max(60, topSurface()) - swH) * (1 - Math.exp(-dt * 4));
+    }
+
     if (mode === 'ready' || mode === 'playing') {
       const cur = current;
       if (cur) {
@@ -1508,7 +1706,7 @@
         g.ty += g.vy * dt;
         g.th += g.om * dt;
       }
-      if (g.py + g.ty > lostY) groups[n++] = g;
+      if (g.py + g.ty + g.reach > lostY) groups[n++] = g;   // 按整段最高可能到哪里算，塔从下面整段倒时上半截不会突然消失
     }
     groups.length = n;
 
@@ -1740,9 +1938,18 @@
     return tf;
   }
 
-  function drawPlaced(b, alpha) {
+  // sway：塔上的积木跟着整塔摇晃——挪到弧上该在的位置，再顺着弧的斜率绕自己的中心转一点（最多一两度）
+  function drawPlaced(b, alpha, sway) {
     const bx = ROX + b.x * RS, by = ROY - b.y * RS;
-    const tf = placedTransform(b, bx, by);
+    let tf = false;
+    if (sway && swU !== 0) {
+      const yc = b.y + b.h * 0.5, cy = ROY - yc * RS;
+      ctx.translate(bx + swayAt(yc) * RS, cy);
+      ctx.rotate(2 * swU * yc / (swH * swH));
+      ctx.translate(-bx, -cy);
+      tf = true;
+    }
+    if (placedTransform(b, bx, by)) tf = true;
     if (alpha < 1) ctx.globalAlpha = alpha;
     drawBlockAt(b, bx, by);
     if (alpha < 1) ctx.globalAlpha = 1;
@@ -1766,7 +1973,7 @@
   function drawAim() {
     const cur = current;
     if (!cur || cur.falling || (mode !== 'playing' && mode !== 'ready')) return;
-    const ty = topSurface(), tx = topX();
+    const ty = topSurface(), tx = topViewX();
     const sy = ROY - ty * RS;
     const cxs = ROX + cur.x * RS;
     const a = cur.fade;
@@ -1833,11 +2040,11 @@
     for (let i = lo; i < tower.length; i++) {
       const b = tower[i];
       if (b.y + b.yb > viewTop) break;
-      drawPlaced(b, 1);
+      drawPlaced(b, 1, true);
     }
 
     drawAim();
-    if (current) drawPlaced(current, current.fade);
+    if (current) drawPlaced(current, current.fade, false);
     for (let i = 0; i < groups.length; i++) drawGroup(groups[i]);
 
     // 落地波纹（type 2）：贴着接触面的一圈淡白椭圆，只画前半圈，后半圈被积木挡住
@@ -1849,7 +2056,7 @@
       if (fx.type === 1) continue;
       const p = fx.t / fx.dur;
       const e = 1 - (1 - p) * (1 - p);
-      const cx = ROX + fx.x * RS;
+      const cx = ROX + (fx.x + swayAt(fx.y)) * RS;    // 特效贴在塔上，跟着塔晃
       if (fx.type === 2) {
         const rx = fx.w * (0.56 + 0.18 * e) * RS, ry = rx * 0.28;
         const cy = ROY - fx.y * RS;
@@ -1889,7 +2096,7 @@
       const fx = effects[i];
       if (fx.type !== 1) continue;
       const p = fx.t / fx.dur;
-      const x = ROX + fx.x * RS;
+      const x = ROX + (fx.x + swayAt(fx.y)) * RS;
       // 照录屏：出现在顶面上方约 12，0.35 秒里往上飘约 22 后停住，最后 0.3 秒淡出
       const q = p < 0.55 ? p / 0.55 : 1;
       const y = ROY - fx.y * RS - (12 + 22 * (1 - (1 - q) * (1 - q))) * s;
@@ -2019,23 +2226,27 @@
           tower: tower.length, groups: groups.length, effects: effects.length,
           current: current && { x: current.x, y: current.y, w: current.w, h: current.h, type: current.type, falling: current.falling, hasSprite: current.sprK === spriteK },
           top: t && { x: t.x, y: t.y, w: t.w, h: t.h, type: t.type, cyl: t.cyl, wobA: t.wobA, wob: t.wob, tilt: t.wobA > 0 && t.wob < WOB_DUR ? t.wobDir * wobAngle(t) : 0 },
+          sway: { u: swU, a: swA, lean: swLean, period: SWAY_T0 + SWAY_DT * floors, topViewX: topViewX() },
           sprites: tower.reduce((n, b) => n + (b.spr ? 1 : 0), 0),
           camY, camX, zoom, viewX, skyAlt, W, H, s, DPR, over: { ...over },
         };
       },
       drop, startGame, restart, pause, resume, goHome,
       sound,
-      // 把摇摆中的积木停在“塔顶中心 + offset”的位置
+      // 把摇摆中的积木停在“塔顶中心（画面上的，含整塔摇晃）+ offset”的位置
       align(offset) {
         if (!current || current.falling) return;
-        current.x = topX() + (offset || 0);
+        current.x = topViewX() + (offset || 0);
         current.pinned = true;
       },
-      // 对准 offset 放一块，一直跑到出现下一块（或游戏结束）
+      // 对准 offset 放一块，一直跑到出现下一块（或游戏结束）；下落时跟着摇晃的塔顶走，保证落在 offset 上
       place(offset) {
         AB.align(offset);
         drop();
-        for (let i = 0; i < 400 && mode === 'playing' && !(phase === 'swing' && current && !current.falling); i++) update(1 / 60);
+        for (let i = 0; i < 400 && mode === 'playing' && !(phase === 'swing' && current && !current.falling); i++) {
+          if (current && current.falling) current.x = topX() + swayAt(topSurface() + current.h / 2) + (offset || 0);   // 和 land() 的换算一致
+          update(1 / 60);
+        }
         render();
         return mode === 'playing' ? 'next' : mode;
       },
@@ -2057,6 +2268,18 @@
         const t0 = performance.now();
         for (let i = 0; i < (count || 50); i++) buildBlockSprite(makeBlock(false));
         return +((performance.now() - t0) / (count || 50)).toFixed(3);
+      },
+      // 单独生成一块积木的位图，检查画法用：type 形状，ci 颜色序号，k 每个世界单位多少像素
+      blockSprite(type, ci, k, w, h, d) {
+        const b = makeBlock(false);
+        b.type = type; b.col = COLORS[ci % COLORS.length];
+        b.w = w || 100; b.h = h || 62; b.d = d || b.w * 0.88;
+        geom(b);
+        const old = spriteK;
+        spriteK = k || 6;
+        buildBlockSprite(b);
+        spriteK = old;
+        return b.spr;
       },
       textSpriteCount: () => textSprites.size,
       bootMs,
