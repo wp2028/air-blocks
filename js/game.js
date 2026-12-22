@@ -35,6 +35,7 @@
   const BANNER_DUR = 3.15, BANNER_HOLD = 2.0, BANNER_PAN = 2.25;
   const SETTLE = 0.72;           // 落地后停多久才计分、镜头上移、出下一块（录屏 0.7～1 秒）
   const DIP_DUR = 0.3;           // 落地时往下一沉再弹回的时长
+  const PREP_AT = 0.4;           // 离计分还剩这么久时（落地那一沉已经弹完）开始提前生成位图，一帧只生成一张
   const PRECISE_TOL = 6;         // 误差在这个范围内算“精准”：+3 分（录屏里 +3 的落地偏差都在 5 像素内）
   const TURN_TIME = 10;          // 每块积木的倒计时（秒），到 0 自动松手
   const WIDEN_EVERY = 3;         // 连续精准每满 3 次，刚放的积木变宽
@@ -63,13 +64,14 @@
   const KEY_MUTED = 'airblocks.muted';
   const KEY_FAR = 'airblocks.v2.far';      // 最远叠到过第几层（首页写“最远抵达某站”用）
 
-  // 每一站：从第几层开始、名字、特殊规则
+  // 每一站：从第几层开始、名字、特殊规则；alt 是起点的高度（米），icon 是关卡牌上的小积木（形状、这一站的第几种颜色）
   const ZONES = [
-    { from: 0, name: '浮岛', desc: '', g: 1, size: 1 },
-    { from: 12, name: '彩霞', desc: '晚风吹来：积木越摆越快', g: 1, size: 1 },
-    { from: 25, name: '星河', desc: '星光点点：积木变小了', g: 1, size: 0.8 },
-    { from: 40, name: '太空', desc: '进入失重：积木慢慢飘落', g: 0.45, size: 0.8 },
+    { from: 0, name: '浮岛', desc: '', g: 1, size: 1, alt: 10, icon: ['box', 0] },
+    { from: 12, name: '彩霞', desc: '晚风吹来：积木越摆越快', g: 1, size: 1, alt: 2000, icon: ['band', 1] },
+    { from: 25, name: '星河', desc: '星光点点：积木变小了', g: 1, size: 0.8, alt: 13900, icon: ['stripe', 1] },
+    { from: 40, name: '太空', desc: '进入失重：积木慢慢飘落', g: 0.45, size: 0.8, alt: 100000, icon: ['cyl', 1] },
   ];
+  const ALT_LAST = 1.15;         // 最后一站没有下一站可以对，高度每层涨这么多倍
   // 摇摆一个来回的秒数：照录屏量的，每叠一层快约 1%
   // （第 0 层约 3.4 秒，第 12 层约 3.1 秒，第 24 层约 2.8 秒），最快 2.4 秒
   const SWING_F0 = 0.2915, SWING_DF = 0.00276, SWING_MIN = 2.4;
@@ -95,7 +97,7 @@
   const softRender = /[?&]debug\b/.test(window.location.search) && /[?&]soft\b/.test(window.location.search);
   const ctx = canvas.getContext('2d', softRender ? { alpha: false, willReadFrequently: true } : { alpha: false });
   const ui = {
-    hud: $('hud'), score: $('score'), hudBest: $('hudBest'), combo: $('combo'),
+    hud: $('hud'), tagIcon: $('tagIcon'), tagName: $('tagName'), tagAlt: $('tagAlt'), score: $('score'), hudBest: $('hudBest'), combo: $('combo'),
     mute: $('muteBtn'), pauseBtn: $('pauseBtn'),
     timer: $('timer'), timerArc: $('timerArc'), timerNum: $('timerNum'),
     zone: $('zone'), zoneKicker: $('zoneKicker'), zoneName: $('zoneName'), zoneDesc: $('zoneDesc'), zoneNext: $('zoneNext'), confetti: $('confetti'),
@@ -553,8 +555,9 @@
     return 'box';
   }
 
-  function makeBlock(first) {
-    const k = ZONES[zoneIdx].size;
+  // z：按第几站的大小和颜色来做
+  function makeBlock(first, z) {
+    const k = ZONES[z].size;
     let type, w, h, d;
     if (first) {
       type = 'box'; w = 100; h = 62; d = 88;
@@ -565,7 +568,7 @@
       else if (type === 'band') { w = rand(78, 106) * k; d = w * rand(0.84, 0.96); }
       else { w = rand(76, 116) * k; d = Math.min(104, w * rand(0.8, 0.94)); }
     }
-    const c0 = ZONE_FROM[zoneIdx], cn = ZONE_N[zoneIdx];
+    const c0 = ZONE_FROM[z], cn = ZONE_N[z];
     let ci = first ? FIRST_COLOR : c0 + Math.floor(Math.random() * cn);
     if (ci === lastColor) ci = c0 + (ci - c0 + 1 + Math.floor(Math.random() * (cn - 1))) % cn;
     lastColor = ci;
@@ -965,15 +968,30 @@
     c.globalCompositeOperation = 'source-over';
   }
 
-  function buildBlockSprite(b) {
-    const k = spriteK;
+  function blockBitmap(b, k) {
     const cv = makeCanvas(b.ww * k, b.wh * k);
     rasterBlock(cv, b, k);                  // 画完后坐标系停在积木底面中心，y 朝上
     lightOverlay(cv.getContext('2d'), b);
-    b.spr = cv;
-    b.sprK = k;
+    return cv;
+  }
+
+  function buildBlockSprite(b) {
+    b.spr = blockBitmap(b, spriteK);
+    b.sprK = spriteK;
     b.released = false;
   }
+
+  // 关卡牌上的小积木：和游戏里的积木同一套画法，四站各一张，开局前画好
+  const TAG_ICONS = ZONES.map((z, i) => {
+    const type = z.icon[0], cyl = type === 'cyl';
+    const b = { type, w: cyl ? 98 : 84, h: 62, d: 80, col: COLORS[ZONE_FROM[i] + z.icon[1]] };
+    geom(b);
+    const k = 0.23, px = 3;                 // 每个世界单位多少 CSS 像素；按 3 倍屏的清晰度画
+    const cv = blockBitmap(b, k * px);
+    cv.style.width = (cv.width / px) + 'px';
+    cv.style.height = (cv.height / px) + 'px';
+    return cv;
+  });
 
   function ensureSprite(b) {
     if (b.sprK !== spriteK) buildBlockSprite(b);
@@ -1081,6 +1099,7 @@
   const effects = [];            // 落地波纹、计分光圈、飘字
   let pendB = null, pendPts = 0, pendPrecise = false, pendWiden = false;   // 落地了、还没计分的那一块
   let accSound = 0;               // 计分那一刻要响的声音：1 变宽，2 连击
+  let nextB = null, wideB = null; // 等积木站稳时提前做好的：下一块、刚放的那块变宽后的样子
   let camTop = 0, camCX = CX;    // 镜头跟着的塔顶：落稳计分以后才更新
   // 整塔摇晃：塔顶此刻往右挪了多少、幅度、相位、重心靠边的程度（0～1）、弯曲用的塔高（平滑地跟着塔顶）
   let swU = 0, swA = 0, swPh = 0, swLean = 0, swH = 60;
@@ -1127,7 +1146,8 @@
     const need = (HOME_H + GAP + 66 + 30 + 30) * s;       // 三块 + 空当 + 摆动的一块 + 顶面进深 + 岛的前沿
     readyZoom = Math.max(0.5, Math.min(1, room / need));
     readyY = btn.offsetTop - 12 - 30 * s * readyZoom;
-    const hudBottom = ui.hud.offsetTop + ui.combo.offsetTop + 30;
+    // 竖屏很窄，积木会摆到左上角那一列下面，要把提示小牌那一行也让出来；横屏摆不到那里
+    const hudBottom = ui.hud.offsetTop + (W < H ? ui.tapHint.offsetTop + 28 : ui.combo.offsetTop + 30);
     playY = Math.min(H - 40 * s, Math.max(0.6 * H, hudBottom + 12 + (GAP + 85) * s));
   }
 
@@ -1166,7 +1186,7 @@
   function homeTower() {
     let y = 0;
     for (let i = 0; i < HOME.length; i++) {
-      const h = HOME[i], b = makeBlock(false);
+      const h = HOME[i], b = makeBlock(false, zoneIdx);
       b.type = 'box'; b.w = h[0]; b.h = h[1]; b.d = h[2]; b.col = COLORS[h[3]];
       b.x = CX + h[4]; b.y = y; b.fade = 1;
       geom(b);
@@ -1195,7 +1215,7 @@
     tower = [];
     groups.length = 0;
     effects.length = 0;
-    pendB = null;
+    pendB = null; nextB = null; wideB = null;
     camTop = 0; camCX = CX;
     swU = 0; swA = 0; swPh = 0; swLean = 0; swH = 60;
     score = 0; floors = 0; combo = 0; maxCombo = 0; perfects = 0;
@@ -1207,8 +1227,32 @@
     spawn();
   }
 
+  // 刚放的那块变宽后的样子（另做一份，计分那一刻再换上去）；已经够宽就不变
+  function makeWide(b) {
+    const nw = Math.min(165, b.w * 1.38);       // 照录屏：119 变到 164，约 1.38 倍
+    if (nw <= b.w + 2) return null;
+    const g = Object.assign({}, b);
+    g.w = nw;
+    if (!g.cyl) g.d = Math.min(g.d * 1.1, 110);
+    g.spr = null; g.sprK = 0;
+    geom(g);
+    return g;
+  }
+
+  // 生成位图是最费时的一步。趁积木在站稳、画面几乎不动时提前做好，出新块和变宽那一帧就只剩贴图。
+  // 一帧只做一张；做好后先画 1 像素（马上被天空盖掉），让浏览器把图准备好
+  function prepSprites() {
+    let b = null;
+    if (pendWiden && !wideB) b = wideB = makeWide(pendB);
+    if (!b && !nextB) b = nextB = makeBlock(false, zoneFor(floors + 1));   // 计分后可能正好过关，用过关后的颜色和大小
+    if (!b) return;
+    buildBlockSprite(b);
+    ctx.drawImage(b.spr, 0, 0, 1, 1);
+  }
+
   function spawn() {
-    const b = makeBlock(tower.length === 0);
+    const b = nextB || makeBlock(tower.length === 0, zoneIdx);
+    nextB = null;
     const fromLeft = spawnCount % 2 === 0;
     spawnCount++;
     b.phase = fromLeft ? -Math.PI / 2 - SPAWN_LEAD : Math.PI / 2 - SPAWN_LEAD;
@@ -1377,17 +1421,18 @@
     // 连续精准奖励：刚放的积木变宽，下一块更好放
     let widened = false;
     if (pendWiden) {
-      const nw = Math.min(165, cur.w * 1.38);   // 照录屏：119 变到 164，约 1.38 倍
-      if (nw > cur.w + 2) {
-        cur.gs = cur.w / nw;
+      const g = wideB || makeWide(cur);
+      if (g) {
+        ensureSprite(g);               // 一般早就做好了；中途改过窗口大小才会重做
+        cur.gs = cur.w / g.w;
         cur.gt = 0;
-        cur.w = nw;
-        if (!cur.cyl) cur.d = Math.min(cur.d * 1.1, 110);
+        cur.w = g.w; cur.d = g.d;
         geom(cur);
-        buildBlockSprite(cur);
+        cur.spr = g.spr; cur.sprK = g.sprK;
         widened = true;
       }
     }
+    wideB = null;
 
     // 连着来的时候旧飘字立刻开始淡出，避免几行字叠在一起
     for (let i = 0; i < effects.length; i++) {
@@ -1458,11 +1503,40 @@
     bannerOn = false;
   }
 
+  // 第 f 层有多高（照录屏）：每一站里每层涨同样的倍数，所以越往上涨得越快。
+  // 前两站的起止高度和录屏一样（10 米 → 2 千米 → 13.9 千米），太空从 100 千米开始
+  function altText(f) {
+    const i = zoneFor(f), a = ZONES[i], b = ZONES[i + 1];
+    const m = a.alt * (b ? Math.pow(b.alt / a.alt, (f - a.from) / (b.from - a.from)) : Math.pow(ALT_LAST, f - a.from));
+    if (m < 995) return Math.round(m / 10) * 10 + ' m';
+    const km = m / 1000;
+    if (km < 99.95) return km.toFixed(1) + ' km';
+    return km < 9999.5 ? Math.round(km) + ' km' : (km / 10000).toFixed(1) + ' 万 km';
+  }
+
+  // 关卡牌：和分数同一刻更新，过关时站名、图标一起换
+  let tagZone = -1;
+  function syncTag() {
+    const z = zoneFor(floors);
+    if (z !== tagZone) {
+      tagZone = z;
+      ui.tagName.textContent = ZONES[z].name;
+      ui.tagIcon.textContent = '';
+      ui.tagIcon.appendChild(TAG_ICONS[z]);
+    }
+    ui.tagAlt.textContent = altText(floors);
+  }
+
   function updateScore(animate) {
     ui.score.textContent = String(score);
+    syncTag();
     // 有历史纪录时显示“最佳 N”，本局超过了就提示“新纪录！”；第一次玩不显示
     const text = best <= 0 ? '' : score > best ? '新纪录！' : `最佳 ${best}`;
-    if (text !== hudBestShown) { ui.hudBest.textContent = text; hudBestShown = text; }
+    if (text !== hudBestShown) {
+      const rowChanged = !text !== !hudBestShown;      // “最佳”这一行出现或消失，顶栏高度变了，塔的位置要重算
+      ui.hudBest.textContent = text; hudBestShown = text;
+      if (rowChanged) measureReady();
+    }
     // 录屏里分数是直接换数字，不放大弹一下
   }
 
@@ -1623,11 +1697,11 @@
     ui.result.classList.remove('show', 'armed', 'leaving');
     ui.zone.classList.remove('under');
     blurActive();
+    ui.startBest.textContent = homeBestText();
     resetRun(true);
     mode = 'ready';
     ui.hud.classList.add('hide');
     ui.pauseBtn.hidden = true;
-    ui.startBest.textContent = homeBestText();
     ui.start.classList.toggle('cut', cut === true);
     ui.start.classList.add('show');
   }
@@ -1672,6 +1746,7 @@
       } else if (phase === 'settle') {
         settleT -= dt;
         if (settleT <= 0) afterSettle();
+        else if (settleT < PREP_AT) prepSprites();
       } else if (phase === 'banner') {
         bannerT -= dt;
         if (bannerT <= BANNER_DUR - BANNER_HOLD) hideBanner();
@@ -2205,10 +2280,10 @@
 
   // ---------- 启动 ----------
   const bootT0 = performance.now();
+  ui.startBest.textContent = homeBestText();   // 先填字再量首页的位置
   resize();
   resizePending = false;
   syncMute();
-  ui.startBest.textContent = homeBestText();
   resetRun(true);
   zoom = readyZoom;
   camY = (readyY - H / 2) / (s * readyZoom);
@@ -2266,12 +2341,12 @@
       },
       spriteCost(count) {
         const t0 = performance.now();
-        for (let i = 0; i < (count || 50); i++) buildBlockSprite(makeBlock(false));
+        for (let i = 0; i < (count || 50); i++) buildBlockSprite(makeBlock(false, zoneIdx));
         return +((performance.now() - t0) / (count || 50)).toFixed(3);
       },
       // 单独生成一块积木的位图，检查画法用：type 形状，ci 颜色序号，k 每个世界单位多少像素
       blockSprite(type, ci, k, w, h, d) {
-        const b = makeBlock(false);
+        const b = makeBlock(false, zoneIdx);
         b.type = type; b.col = COLORS[ci % COLORS.length];
         b.w = w || 100; b.h = h || 62; b.d = d || b.w * 0.88;
         geom(b);

@@ -45,12 +45,42 @@ body {
   /* 照录屏：分数、连击牌都靠左；开局和塔倒时瞬间出现、瞬间消失 */
   left: calc(env(safe-area-inset-left, 0px) + 22px);
   right: 120px;
-  top: calc(env(safe-area-inset-top, 0px) + 8px);   /* 分数和右边的暂停按钮在同一行 */
+  top: calc(env(safe-area-inset-top, 0px) + 14px);  /* 关卡牌和右边的按钮顶边对齐 */
   text-align: left;
   pointer-events: none;
   contain: layout style;          /* 分数变化只在这块里重新排版 */
 }
 .hud.hide { opacity: 0; }
+
+/* 关卡牌（样子照录屏）：小积木图标 + 站名 + 高度，游戏中一直显示 */
+.stage-tag {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  height: 30px;
+  margin-bottom: 6px;
+  padding: 0 13px 0 7px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: #141c36;
+  box-shadow: 0 0 0 1px rgba(73, 98, 140, .45);
+  color: #f2f5ff;
+  font-size: 15px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.stage-icon { display: grid; place-items: center; width: 27px; height: 22px; margin-right: 7px; }
+.stage-icon canvas { display: block; }
+.stage-tag b { font-weight: 700; }
+.stage-alt {
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid #3a4569;
+  color: #9fb0e6;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 
 .score {
   display: inline-block;
@@ -170,7 +200,7 @@ body {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding-top: calc(env(safe-area-inset-top, 0px) + min(172px, 24vh));   /* 排在左上角分数、连击牌、提示小牌那一列的下面 */
+  padding-top: calc(env(safe-area-inset-top, 0px) + min(212px, 26vh));   /* 排在左上角分数、连击牌、提示小牌那一列的下面 */
   pointer-events: none;
   background: rgba(6, 9, 18, .63);
   opacity: 0;
@@ -498,6 +528,11 @@ body {
 
 /* ---------- 手机横屏：结算卡片放右边，塔在左边 ---------- */
 @media (orientation: landscape) and (max-height: 520px) {
+  /* 高度不够：关卡牌放到分数右边，不占一行 */
+  .hud { top: calc(env(safe-area-inset-top, 0px) + 8px); display: grid; grid-template-columns: auto 1fr; justify-items: start; align-items: center; }
+  .hud > * { grid-column: 1 / -1; }
+  .hud > .score { grid-area: 1 / 1; }
+  .hud > .stage-tag { grid-area: 1 / 2; margin: 0 0 0 14px; }
   .start { padding-top: calc(env(safe-area-inset-top, 0px) + 4vh); }
   .title { font-size: 38px; }
   .subtitle { margin-top: 8px; font-size: 14px; line-height: 1.5; }
