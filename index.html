@@ -49,6 +49,37 @@
     </div>
   </div>
 
+  <!-- 连续对准满 10 次的奖励弹窗 -->
+  <div class="reward" id="reward" role="status">
+    <div class="reward-box">
+      <svg class="reward-rays" viewBox="-150 -150 300 300" aria-hidden="true">
+        <defs><radialGradient id="rwRay" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="150"><stop offset="0" stop-color="#ffe9a8" stop-opacity=".95"/><stop offset=".5" stop-color="#ffd566" stop-opacity=".45"/><stop offset="1" stop-color="#ffc93c" stop-opacity="0"/></radialGradient></defs>
+        <path d="M0 0L-17 -149L17 -149ZM0 0L59.8 -137.6L89.2 -120.6ZM0 0L120.6 -89.2L137.6 -59.8ZM0 0L149 -17L149 17ZM0 0L137.6 59.8L120.6 89.2ZM0 0L89.2 120.6L59.8 137.6ZM0 0L17 149L-17 149ZM0 0L-59.8 137.6L-89.2 120.6ZM0 0L-120.6 89.2L-137.6 59.8ZM0 0L-149 17L-149 -17ZM0 0L-137.6 -59.8L-120.6 -89.2ZM0 0L-89.2 -120.6L-59.8 -137.6Z" fill="url(#rwRay)"/>
+      </svg>
+      <div class="reward-card">
+        <p class="reward-ribbon"><span id="rewardText">连续对准 10 次</span></p>
+        <p class="reward-label">获得奖励</p>
+        <p class="reward-num"><b id="rewardNum">+15</b><small>分</small></p>
+        <p class="reward-tip">继续对准，还有奖励</p>
+      </div>
+      <div class="reward-burst" id="rewardBurst" aria-hidden="true"></div>
+      <svg class="reward-star" viewBox="-110 -62 220 124" aria-hidden="true">
+        <defs>
+          <linearGradient id="rwGold" gradientUnits="userSpaceOnUse" x1="0" y1="-46" x2="0" y2="42"><stop offset="0" stop-color="#fff2ae"/><stop offset=".45" stop-color="#ffd54a"/><stop offset="1" stop-color="#ffab2e"/></linearGradient>
+          <path id="rwStar" d="M0 -40L12.3 -17L38 -12.4L20 6.5L23.5 32.4L0 21L-23.5 32.4L-20 6.5L-38 -12.4L-12.3 -17Z" stroke-width="13" stroke-linejoin="round"/>
+        </defs>
+        <g transform="translate(-68 20) rotate(-16) scale(.5)"><use href="#rwStar" y="7" fill="#c96a12" stroke="#c96a12"/><use href="#rwStar" fill="url(#rwGold)" stroke="url(#rwGold)"/><ellipse cx="-14" cy="-13" rx="9" ry="5" fill="#fff" fill-opacity=".7" transform="rotate(-38 -14 -13)"/></g>
+        <g transform="translate(68 20) rotate(16) scale(.5)"><use href="#rwStar" y="7" fill="#c96a12" stroke="#c96a12"/><use href="#rwStar" fill="url(#rwGold)" stroke="url(#rwGold)"/><ellipse cx="-14" cy="-13" rx="9" ry="5" fill="#fff" fill-opacity=".7" transform="rotate(-38 -14 -13)"/></g>
+        <use href="#rwStar" y="6" fill="#d9771a" stroke="#d9771a"/>
+        <use href="#rwStar" fill="url(#rwGold)" stroke="url(#rwGold)"/>
+        <ellipse cx="-15" cy="-14" rx="9" ry="4.5" fill="#fff" fill-opacity=".75" transform="rotate(-38 -15 -14)"/>
+        <g fill="#8a4a10"><ellipse cx="-9" cy="2" rx="3" ry="4"/><ellipse cx="9" cy="2" rx="3" ry="4"/></g>
+        <path d="M-6 10Q0 16 6 10" fill="none" stroke="#8a4a10" stroke-width="2.6" stroke-linecap="round"/>
+        <g fill="#ff8a5c" fill-opacity=".55"><ellipse cx="-17" cy="10" rx="4.5" ry="3"/><ellipse cx="17" cy="10" rx="4.5" ry="3"/></g>
+      </svg>
+    </div>
+  </div>
+
   <div class="overlay start show" id="startScreen">
     <h1 class="title">星星积木</h1>
     <p class="subtitle">积木在空中左右摇摆<br>点一下放下它，叠稳了别让塔倒</p>
@@ -63,6 +94,17 @@
       <p class="pause-info" id="pauseInfo"></p>
       <button class="primary-btn" id="resumeBtn" type="button">继续游戏</button>
       <button class="text-btn" id="homeBtn" type="button">回到首页</button>
+    </div>
+  </div>
+
+  <div class="overlay pause revive" id="reviveScreen" role="dialog" aria-modal="true" aria-labelledby="reviveTitle">
+    <div class="pause-card">
+      <div class="revive-pic" id="revivePic" aria-hidden="true"></div>
+      <p class="pause-title" id="reviveTitle">塔倒了</p>
+      <p class="pause-info" id="reviveInfo"></p>
+      <button class="primary-btn" id="reviveBtn" type="button">免费复活</button>
+      <p class="revive-note">每局仅免费复活一次</p>
+      <button class="text-btn" id="skipBtn" type="button">不复活，看成绩</button>
     </div>
   </div>
 

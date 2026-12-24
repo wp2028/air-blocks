@@ -270,6 +270,101 @@ body {
   100% { opacity: 0; transform: translate(var(--x), calc(var(--y) + var(--f))) rotate(calc(var(--r) * 2.4)) scale(1); }
 }
 
+/* ---------- 奖励弹窗：连续对准满 10 次（只动 transform 和 opacity，不触发重新排版） ---------- */
+.reward {
+  position: absolute;
+  inset: 0;
+  z-index: 18;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 5vh;
+  pointer-events: none;
+  background: rgba(6, 9, 18, .52);
+  opacity: 0;
+  visibility: hidden;
+}
+.reward.show { opacity: 1; visibility: visible; transition: opacity .15s linear; }
+.reward.show.out { opacity: 0; transition: opacity .22s ease-in; }
+.reward.show.under { visibility: hidden; transition: none; }     /* 暂停时先藏起来 */
+.reward-box { position: relative; width: 236px; }
+.reward.show .reward-box { animation: rewardPop .44s ease-out both; }
+.reward.show.out .reward-box { animation: rewardOut .22s ease-in both; }
+.reward-rays { position: absolute; left: 50%; top: 0; width: 380px; height: 380px; margin: -190px 0 0 -190px; }
+.reward.show .reward-rays { animation: rewardSpin 16s linear infinite; will-change: transform; }
+.reward-card {
+  position: relative;
+  padding: 66px 16px 18px;
+  border-radius: 28px;
+  background: linear-gradient(180deg, #34458c 0%, #202c5e 48%, #161f40 100%);
+  box-shadow: inset 0 0 0 2px #ffd76a, inset 0 0 0 6px rgba(255, 215, 106, .16), 0 18px 44px rgba(5, 8, 24, .5);
+  text-align: center;
+}
+.reward-star { position: absolute; left: 50%; top: -58px; width: 220px; height: 124px; margin-left: -110px; overflow: visible; }
+.reward.show .reward-star { animation: rewardStar .5s ease-out .12s both; }
+.reward-ribbon {
+  position: relative;
+  margin: 0 -30px;
+  height: 36px;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 36px;
+  letter-spacing: 1px;
+  text-shadow: 0 1px 2px rgba(150, 50, 10, .55);
+}
+.reward-ribbon span {
+  position: relative;
+  z-index: 1;
+  display: block;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #ff9d5c, #f4623a);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 4px 10px rgba(5, 8, 24, .35);
+}
+/* 缎带两头折到后面的燕尾 */
+.reward-ribbon::before, .reward-ribbon::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  width: 26px;
+  height: 36px;
+  background: #c9431f;
+}
+.reward-ribbon::before { left: -14px; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 32% 50%); }
+.reward-ribbon::after { right: -14px; clip-path: polygon(0 0, 100% 0, 68% 50%, 100% 100%, 0 100%); }
+.reward.show .reward-ribbon { animation: rewardRibbon .34s cubic-bezier(.2, .9, .3, 1.2) .16s both; }
+.reward-label { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; font-size: 13px; font-weight: 600; letter-spacing: 1px; color: #ffe9b0; }
+.reward-label::before, .reward-label::after { content: ''; width: 26px; height: 1px; background: rgba(255, 215, 106, .55); }
+.reward.show .reward-label { animation: zoneIn .28s ease-out .26s both; }
+.reward-num { line-height: 1.1; }
+.reward-num small { position: absolute; margin: 38px 0 0 5px; font-size: 17px; font-weight: 700; color: #ffe9b0; }   /* 不占宽度，数字才居中 */
+.reward-num b {
+  padding: 0 2px;
+  font-size: 64px;
+  font-weight: 900;
+  letter-spacing: -1px;
+  color: #ffd24a;
+  background: linear-gradient(180deg, #fffbe0 12%, #ffd84f 52%, #ff9d2e 88%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.reward.show .reward-num { animation: rewardNum .42s ease-out .3s both; }
+.reward-tip { margin-top: 4px; font-size: 13px; color: rgba(226, 232, 255, .78); }
+.reward.show .reward-tip { animation: zoneIn .28s ease-out .5s both; }
+/* 从星星处炸开的小星星和彩点，方向在脚本里定一次 */
+.reward-burst { position: absolute; left: 50%; top: 0; width: 0; height: 0; }
+.reward-burst i { position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; opacity: 0; }
+.reward-burst i.dot { width: 7px; height: 7px; border-radius: 50%; }
+.reward-burst i.star { clip-path: polygon(50% 0, 63% 34%, 100% 36%, 71% 59%, 81% 95%, 50% 74%, 19% 95%, 29% 59%, 0 36%, 37% 34%); }
+.reward.show .reward-burst i { animation: confetti 1.3s linear .2s both; will-change: transform, opacity; }
+@keyframes rewardPop { 0% { opacity: 0; transform: translateY(26px) scale(.55); } 55% { opacity: 1; transform: translateY(-5px) scale(1.05); } 78% { transform: translateY(1px) scale(.985); } 100% { opacity: 1; transform: none; } }
+@keyframes rewardOut { to { opacity: 0; transform: translateY(-18px) scale(.92); } }
+@keyframes rewardStar { 0% { opacity: 0; transform: scale(.2) rotate(-28deg); } 55% { opacity: 1; transform: scale(1.18) rotate(6deg); } 78% { transform: scale(.95) rotate(-2deg); } 100% { opacity: 1; transform: none; } }
+@keyframes rewardRibbon { from { opacity: 0; transform: scaleX(.3); } to { opacity: 1; transform: none; } }
+@keyframes rewardNum { 0% { opacity: 0; transform: scale(.4); } 55% { opacity: 1; transform: scale(1.2); } 100% { opacity: 1; transform: none; } }
+@keyframes rewardSpin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+
 /* ---------- 暂停 ---------- */
 .pause {
   display: flex;
@@ -307,6 +402,16 @@ body {
 }
 .text-btn:active { background: rgba(255, 255, 255, .1); }
 .text-btn:focus-visible { outline: 3px solid #ffb347; }
+
+/* ---------- 塔倒了，要不要复活（版式照录屏：倒掉的小塔、标题、本局成绩、复活、跳过） ---------- */
+.revive-pic { height: 84px; margin-bottom: 6px; display: grid; place-items: center; }
+.revive-pic canvas { display: block; }
+.revive:not(.show) { transition: opacity .15s ease, visibility 0s linear .15s; }   /* 收得快一点，不挡住立回去的积木 */
+.revive-note { margin-top: 14px; font-size: 12px; color: rgba(242, 245, 255, .7); }
+.revive .text-btn { margin-top: 4px; }
+/* 刚弹出的 0.6 秒按钮不响应，免得连点误触；这段时间显示得淡一些 */
+.revive .primary-btn, .revive .text-btn { opacity: .55; transition: opacity .15s ease, transform .08s ease; }
+.revive.armed .primary-btn, .revive.armed .text-btn { opacity: 1; }
 
 /* ---------- 浮层通用 ---------- */
 .overlay {
@@ -545,10 +650,16 @@ body {
     background: linear-gradient(90deg, rgba(10, 20, 50, 0) 40%, rgba(10, 20, 50, .3));
   }
   .result-card { width: min(320px, 46vw); transform: translateX(28px) scale(.97); }
+  .revive-pic { display: none; }      /* 高度不够，不放小图 */
+  .reward { padding: 46px 0 0; }
+  .reward-tip { display: none; }
+  .revive .pause-card { padding: 16px 20px 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .primary-btn.pulse { animation: none; }
-  .confetti { display: none; }
+  .confetti, .reward-burst { display: none; }
+  .reward.show .reward-box, .reward.show .reward-star, .reward.show .reward-ribbon, .reward.show .reward-label, .reward.show .reward-num, .reward.show .reward-tip { animation-duration: .01s; animation-delay: 0s; }
+  .reward.show .reward-rays { animation: none; }
   .zone.show .zone-card > * { animation-duration: .01s; animation-delay: 0s; }
 }

@@ -2,7 +2,8 @@
  *
  * 玩法：积木在塔顶上方左右摇摆，点一下松手，它按重力落到塔顶。
  * 放偏了会晃一晃；只要上面所有积木的重心超出了和下面那块的接触范围，这一段就会翻倒，塔倒了游戏结束。
- * 对得准 +3 分（精准），其余接住了 +2 分；连续精准每满 3 次，刚放的积木变宽。
+ * 对得准（精准）从 +3 分起，连着对准依次 +3、+4、+5、+6、+8，之后都是 +8，断了从 +3 重来；
+ * 其余接住了 +2 分；连续精准每满 3 次，刚放的积木变宽；每满 10 次再送 15 分。
  *
  * 性能约定（保证丝滑）：
  * - 每帧的 update / render 里不新建对象、数组、字符串和渐变，避免垃圾回收造成的周期性卡顿；
@@ -32,11 +33,14 @@
   const FAIL_CUE = 0.42;         // 翻倒时，落地声之后多久响失败音（录屏约 0.4 秒）
   const OVER_UI = 0.8;           // 翻倒后多久收起分数栏、镜头拉远
   // 过关提示（照录屏）：暗幕亮 2 秒，0.25 秒收掉，然后镜头上移，3.15 秒出下一块
+  const REWARD_HOLD = 3, REWARD_DUR = REWARD_HOLD + 0.22;   // 奖励弹窗：亮 3 秒自动关，再用 0.22 秒收掉；收完才出下一块（或接着弹过关横幅）
   const BANNER_DUR = 3.15, BANNER_HOLD = 2.0, BANNER_PAN = 2.25;
   const SETTLE = 0.72;           // 落地后停多久才计分、镜头上移、出下一块（录屏 0.7～1 秒）
   const DIP_DUR = 0.3;           // 落地时往下一沉再弹回的时长
   const PREP_AT = 0.4;           // 离计分还剩这么久时（落地那一沉已经弹完）开始提前生成位图，一帧只生成一张
-  const PRECISE_TOL = 6;         // 误差在这个范围内算“精准”：+3 分（录屏里 +3 的落地偏差都在 5 像素内）
+  const PRECISE_TOL = 6;         // 误差在这个范围内算“精准”（录屏里精准的落地偏差都在 5 像素内）
+  const PRECISE_PTS = [3, 4, 5, 6, 8];   // 连着第 1、2、3…次精准各加几分，超出的都按最后一个；断了从头算
+  const BONUS_EVERY = 10, BONUS_PTS = 15;   // 连着精准每满 10 次，除了这一块的分，再送 15 分
   const TURN_TIME = 10;          // 每块积木的倒计时（秒），到 0 自动松手
   const WIDEN_EVERY = 3;         // 连续精准每满 3 次，刚放的积木变宽
   // 放偏后的晃动（照录屏）：只有压在圆柱上、又探出圆柱边缘时才晃。
@@ -55,6 +59,9 @@
   const GROUND_HALF = 168;       // 浮空岛顶面能承重的半宽
   const ISLAND_DEPTH = 200;      // 浮空岛底部到草地的深度
   const RESTART_GUARD = 600;     // 结算卡片出现后多久才允许重开（防止连点误触）
+  const MEND_DUR = 0.55;         // 复活：从点按钮到出下一块要多久
+  const MEND_WAIT = 0.15;        // 其中先等弹窗收掉这么久，倒掉的积木再立回去
+  const MEND_LEAN = 0.7;         // 复活后在塔顶正中再放一块，重心离翻倒至少留三成余量；不够就把塔扶正一些
   const KEEP_SPRITES = 40;       // 只给最上面这么多块保留位图
 
   const DPR_MAX = 2;
@@ -64,14 +71,20 @@
   const KEY_MUTED = 'airblocks.muted';
   const KEY_FAR = 'airblocks.v2.far';      // 最远叠到过第几层（首页写“最远抵达某站”用）
 
-  // 每一站：从第几层开始、名字、特殊规则；alt 是起点的高度（米），icon 是关卡牌上的小积木（形状、这一站的第几种颜色）
+  // 积木大小：方块宽、圆柱宽、高，都在 [最小, 最大] 里随机取。第 1～30 层用大的，到星夜以后（31 层起）用小的
+  const SIZE_BIG = { box: [76, 120], cyl: [90, 136], high: [58, 66] };
+  const SIZE_SMALL = { box: [50, 90], cyl: [70, 109], high: [50, 66] };
+  // 每一站：从第几层开始、名字、特殊规则、积木大小；sky 是到站时天空走到哪（对应 SKY_LEVELS），icon 是关卡牌上的小积木（形状、这一站的第几种颜色）
   const ZONES = [
-    { from: 0, name: '浮岛', desc: '', g: 1, size: 1, alt: 10, icon: ['box', 0] },
-    { from: 12, name: '彩霞', desc: '晚风吹来：积木越摆越快', g: 1, size: 1, alt: 2000, icon: ['band', 1] },
-    { from: 25, name: '星河', desc: '星光点点：积木变小了', g: 1, size: 0.8, alt: 13900, icon: ['stripe', 1] },
-    { from: 40, name: '太空', desc: '进入失重：积木慢慢飘落', g: 0.45, size: 0.8, alt: 100000, icon: ['cyl', 1] },
+    { from: 0, name: '浮岛', desc: '', g: 1, size: SIZE_BIG, sky: 0, icon: ['box', 0] },
+    { from: 15, name: '彩霞', desc: '晚风吹来：积木越摆越快', g: 1, size: SIZE_BIG, sky: 21, icon: ['band', 1] },
+    { from: 30, name: '星夜', desc: '星光点点：积木变小了', g: 1, size: SIZE_SMALL, sky: 44, icon: ['stripe', 1] },
+    { from: 50, name: '太空', desc: '进入失重：积木慢慢飘落', g: 0.45, size: SIZE_SMALL, sky: 70, icon: ['cyl', 1] },
   ];
-  const ALT_LAST = 1.15;         // 最后一站没有下一站可以对，高度每层涨这么多倍
+  // 关卡牌上的高度：第几层是多少米，中间每层涨同样的倍数。前两段照录屏（第 0～23 层数字一致），
+  // 和过关层数无关；第 50 层到太空时正好 100 千米。再往上每层涨 ALT_LAST 倍
+  const ALT_FLOORS = [0, 12, 25, 50], ALT_M = [10, 2000, 13900, 100000];
+  const ALT_LAST = 1.15;
   // 摇摆一个来回的秒数：照录屏量的，每叠一层快约 1%
   // （第 0 层约 3.4 秒，第 12 层约 3.1 秒，第 24 层约 2.8 秒），最快 2.4 秒
   const SWING_F0 = 0.2915, SWING_DF = 0.00276, SWING_MIN = 2.4;
@@ -100,9 +113,11 @@
     hud: $('hud'), tagIcon: $('tagIcon'), tagName: $('tagName'), tagAlt: $('tagAlt'), score: $('score'), hudBest: $('hudBest'), combo: $('combo'),
     mute: $('muteBtn'), pauseBtn: $('pauseBtn'),
     timer: $('timer'), timerArc: $('timerArc'), timerNum: $('timerNum'),
+    reward: $('reward'), rewardText: $('rewardText'), rewardNum: $('rewardNum'), rewardBurst: $('rewardBurst'),
     zone: $('zone'), zoneKicker: $('zoneKicker'), zoneName: $('zoneName'), zoneDesc: $('zoneDesc'), zoneNext: $('zoneNext'), confetti: $('confetti'),
     start: $('startScreen'), startBest: $('startBest'), startBtn: $('startBtn'),
     pauseScreen: $('pauseScreen'), pauseInfo: $('pauseInfo'), resumeBtn: $('resumeBtn'), homeBtn: $('homeBtn'),
+    reviveScreen: $('reviveScreen'), revivePic: $('revivePic'), reviveInfo: $('reviveInfo'), reviveBtn: $('reviveBtn'), skipBtn: $('skipBtn'),
     result: $('result'), card: document.querySelector('.result-card'), resultHome: $('resultHome'), resultLabel: $('resultLabel'),
     resultScore: $('resultScore'), statFloors: $('statFloors'),
     statPerfect: $('statPerfect'), statCombo: $('statCombo'), resultBest: $('resultBest'),
@@ -229,7 +244,7 @@
   const CLOUD_LEVELS = [0, 14, 28, 42, 58, 68];
   const CLOUD_COLORS = [[255, 255, 255], [255, 246, 238], [255, 216, 204], [178, 148, 196], [96, 96, 146], [96, 96, 146]];
   const CLOUD_ALPHA = [0.95, 0.95, 0.9, 0.6, 0.3, 0];
-  const SKY_PER_FLOOR = 1.75;    // 每叠一层，天空往后走多少
+  const SKY_PER_FLOOR = 1.75;    // 到了最后一站以后，每叠一层天空往后走多少（前面几站按 ZONES 的 sky 匀着走）
 
   // 积木配色（照录屏：每一关一套）。每套都按那一关的天空挑过，保证看得清；
   // 启动时一次算好各个面的颜色字符串
@@ -238,7 +253,7 @@
     [[200, 106, 90], [64, 70, 78], [228, 184, 104], [54, 94, 204], [230, 216, 190], [122, 156, 134], [198, 154, 84]],
     // 彩霞（橙粉晚霞）：浅色 —— 白、粉、淡黄、浅灰、薄荷、淡蓝、淡紫
     [[252, 252, 252], [246, 164, 198], [240, 230, 164], [226, 228, 234], [178, 228, 202], [176, 210, 248], [204, 190, 248]],
-    // 星河（紫到深蓝）：明亮 —— 奶白、亮黄、青、玫红、天蓝、薄荷、橙
+    // 星夜（紫到深蓝）：明亮 —— 奶白、亮黄、青、玫红、天蓝、薄荷、橙
     [[255, 244, 220], [255, 214, 102], [96, 214, 214], [240, 110, 150], [120, 190, 255], [140, 226, 176], [255, 170, 104]],
     // 太空（近黑）：冷而亮 —— 银白、冰蓝、淡紫、浅绿、柠黄、粉
     [[236, 240, 250], [150, 210, 255], [196, 176, 255], [170, 240, 170], [255, 232, 120], [255, 160, 200]],
@@ -350,8 +365,8 @@
     prewarm();
     if (current) ensureSprite(current);
     measureReady();
-    if (mode === 'dying' || mode === 'over') measureOverArea();
-    else viewX = W / 2;          // 游戏中改变窗口大小直接居中，不做滑动
+    if (mode === 'dying' || mode === 'over' || mode === 'revive') measureOverArea();
+    if (mode !== 'dying' && mode !== 'over') viewX = W / 2;     // 游戏中改变窗口大小直接居中，不做滑动
     resizedFrame = true;
     pausedDirty = true;
     watchDpr();
@@ -557,16 +572,15 @@
 
   // z：按第几站的大小和颜色来做
   function makeBlock(first, z) {
-    const k = ZONES[z].size;
+    const size = ZONES[z].size;
     let type, w, h, d;
     if (first) {
       type = 'box'; w = 100; h = 62; d = 88;
     } else {
       type = pickShape();
-      h = rand(58, 66);
-      if (type === 'cyl' || type === 'cylband' || type === 'disc') { w = rand(104, 136) * k; d = w; }
-      else if (type === 'band') { w = rand(78, 106) * k; d = w * rand(0.84, 0.96); }
-      else { w = rand(76, 116) * k; d = Math.min(104, w * rand(0.8, 0.94)); }
+      h = rand(size.high[0], size.high[1]);
+      if (type === 'cyl' || type === 'cylband' || type === 'disc') { w = rand(size.cyl[0], size.cyl[1]); d = w; }
+      else { w = rand(size.box[0], size.box[1]); d = Math.min(104, w * (type === 'band' ? rand(0.84, 0.96) : rand(0.8, 0.94))); }
     }
     const c0 = ZONE_FROM[z], cn = ZONE_N[z];
     let ci = first ? FIRST_COLOR : c0 + Math.floor(Math.random() * cn);
@@ -579,6 +593,7 @@
       wob: WOB_DUR, wobA: 0, wobDir: 0, wobPx: 0,   // 落地晃动
       dip: DIP_DUR, dipA: 0,                        // 落地往下一沉再弹回
       gs: 1, gt: 1,                                 // 变宽动画
+      mx: 0,                                        // 复活扶正时还差多少没移到位
       spr: null, sprK: 0, released: false,
     };
     geom(b);
@@ -993,6 +1008,27 @@
     return cv;
   });
 
+  // 复活弹窗上的小图：三块叠着，最上面一块歪倒（照录屏的构图，用我们自己的积木）
+  (function buildRevivePic() {
+    const px = 3, k = 0.36, w = 120, h = 84;
+    const cv = makeCanvas(w * px, h * px), c = cv.getContext('2d');
+    cv.style.width = w + 'px';
+    cv.style.height = h + 'px';
+    c.scale(px, px);
+    c.fillStyle = 'rgba(0, 0, 0, .28)';
+    c.beginPath(); c.ellipse(60, 75, 34, 6, 0, 0, TAU); c.fill();
+    const list = [[2, 56, 75, 0], [3, 60, 53, 0.04], [0, 69, 30, 0.34]];     // 第几种颜色、底面中心的位置、歪多少
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i], b = { type: 'box', w: 96, h: 60, d: 80, col: COLORS[o[0]] };
+      geom(b);
+      c.save();
+      c.translate(o[1], o[2]); c.rotate(o[3]);
+      c.drawImage(blockBitmap(b, k * px), -b.lw * k, -b.th * k, b.ww * k, b.wh * k);
+      c.restore();
+    }
+    ui.revivePic.appendChild(cv);
+  })();
+
   function ensureSprite(b) {
     if (b.sprK !== spriteK) buildBlockSprite(b);
   }
@@ -1033,18 +1069,17 @@
     return sp;
   }
 
-  const PTS_TEXT = ['', '+1', '+2', '+3'];
+  const PTS_TEXT = Array.from({ length: Math.max(...PRECISE_PTS) + 1 }, (_, n) => `+${n}`);
   const ptsSprite = (n) => textSprite(PTS_TEXT[n], Math.round(16 * s), '#ffffff');
   // 精准光圈上 6 个小白点的方向（45°、90°、135°…，上下两点稍微靠外）
   const DOT_COS = [0.707, 0, -0.707, -0.707, 0, 0.707];
   const DOT_SIN = [-0.707, -1.35, -0.707, 0.707, 1.35, 0.707];
-  const widenSprite = () => textSprite('平台变宽了', Math.round(14 * s), '#fff5c2');
 
   // 预热：提前生成常用飘字，并把所有位图先画一次（尺寸 1 像素，下一帧就被天空盖掉），
   // 让月亮、行星这些第一次出现时不用临时上传纹理，避免那一帧卡一下
   function prewarm() {
-    for (let n = 1; n <= 3; n++) ptsSprite(n);
-    widenSprite();
+    ptsSprite(1); ptsSprite(2);
+    for (let i = 0; i < PRECISE_PTS.length; i++) ptsSprite(PRECISE_PTS[i]);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     const list = [skyAtlas, sprites.sun[0], sprites.sun[1], sprites.moon, sprites.planet, sprites.dot, sprites.island, sprites.rock];
@@ -1090,7 +1125,7 @@
   const comboText = (n) => COMBO_TEXT[n] || (COMBO_TEXT[n] = `连击 ${n}`);
 
   // ---------- 游戏状态 ----------
-  let mode = 'ready';            // ready | playing | dying | over
+  let mode = 'ready';            // ready | playing | dying | revive（问要不要复活）| over
   let phase = 'swing';           // swing 摇摆 / 下落中 | settle 等落稳 | banner 过站横幅
   let paused = false;
   let tower = [];                // 已经放稳的积木，从下往上
@@ -1098,7 +1133,7 @@
   const groups = [];             // 翻倒掉下去的积木（一块或一整段）
   const effects = [];            // 落地波纹、计分光圈、飘字
   let pendB = null, pendPts = 0, pendPrecise = false, pendWiden = false;   // 落地了、还没计分的那一块
-  let accSound = 0;               // 计分那一刻要响的声音：1 变宽，2 连击
+  let accSound = 0;               // 计分那一刻要响的声音：1 变宽，2 连击，3 连击 + 送奖励分
   let nextB = null, wideB = null; // 等积木站稳时提前做好的：下一块、刚放的那块变宽后的样子
   let camTop = 0, camCX = CX;    // 镜头跟着的塔顶：落稳计分以后才更新
   // 整塔摇晃：塔顶此刻往右挪了多少、幅度、相位、重心靠边的程度（0～1）、弯曲用的塔高（平滑地跟着塔顶）
@@ -1106,9 +1141,13 @@
   let score = 0, floors = 0, combo = 0, maxCombo = 0, perfects = 0;
   let best = parseInt(store.get(KEY_BEST, '0'), 10) || 0;
   let far = parseInt(store.get(KEY_FAR, '0'), 10) || 0;
+  let runBest = best;             // 这一局开始时的最佳：复活后接着玩，也要跟开局前的纪录比
   let lastIsNew = false, prevBest = 0;
+  let revived = false;            // 这一局的免费复活用掉了没有
+  let undo = [];                  // 跟着最后一块一起倒掉的那些积木（倒之前的样子），复活时立回去
+  let mend = 0, mendFrom = 0;     // 复活动画：1 → 0；从第几块起是立回去的
   let zoneIdx = 0, spawnCount = 0;
-  let settleT = 0, bannerT = 0, bannerOn = false, timeLeft = TURN_TIME;
+  let settleT = 0, bannerT = 0, bannerOn = false, rewardT = 0, rewardOn = false, timeLeft = TURN_TIME;
   let camY = 0, camX = CX, zoom = 1, viewX = 0, skyAlt = 0, time = 0, dyingT = 0, overAt = 0;
   let countT = -1, countShown = -1;
   let leaving = false;           // 结算页点了回首页、卡片正在淡掉
@@ -1134,6 +1173,14 @@
     let i = 0;
     while (i + 1 < ZONES.length && f >= ZONES[i + 1].from) i++;
     return i;
+  }
+
+  // 第 f 层的天空走到哪：每一站从自己的颜色匀着走到下一站的颜色，正好过关时到位
+  function skyFor(f) {
+    const i = zoneFor(f), a = ZONES[i];
+    if (i + 1 === ZONES.length) return Math.min(SKY_MAX, a.sky + (f - a.from) * SKY_PER_FLOOR);
+    const b = ZONES[i + 1];
+    return a.sky + (b.sky - a.sky) * (f - a.from) / (b.from - a.from);
   }
 
   // 首页：让摇摆的积木落在“开始游戏”按钮下方
@@ -1213,6 +1260,8 @@
   function resetRun(home) {
     hintStep = 0; hideHint();
     tower = [];
+    undo = []; revived = false; mend = 0; runBest = best;
+    ui.reviveScreen.classList.remove('show', 'armed');
     groups.length = 0;
     effects.length = 0;
     pendB = null; nextB = null; wideB = null;
@@ -1220,7 +1269,7 @@
     swU = 0; swA = 0; swPh = 0; swLean = 0; swH = 60;
     score = 0; floors = 0; combo = 0; maxCombo = 0; perfects = 0;
     zoneIdx = 0; spawnCount = 0; lastColor = -1; countT = -1;
-    hideBanner();
+    hideBanner(); hideReward();
     updateScore(false);
     syncCombo();
     if (home) homeTower();
@@ -1241,10 +1290,10 @@
 
   // 生成位图是最费时的一步。趁积木在站稳、画面几乎不动时提前做好，出新块和变宽那一帧就只剩贴图。
   // 一帧只做一张；做好后先画 1 像素（马上被天空盖掉），让浏览器把图准备好
-  function prepSprites() {
+  function prepSprites(f) {
     let b = null;
-    if (pendWiden && !wideB) b = wideB = makeWide(pendB);
-    if (!b && !nextB) b = nextB = makeBlock(false, zoneFor(floors + 1));   // 计分后可能正好过关，用过关后的颜色和大小
+    if (pendB && pendWiden && !wideB) b = wideB = makeWide(pendB);
+    if (!b && !nextB) b = nextB = makeBlock(false, zoneFor(f));   // f：出下一块时的层数，计分后可能正好过关，要用过关后的颜色和大小
     if (!b) return;
     buildBlockSprite(b);
     ctx.drawImage(b.spr, 0, 0, 1, 1);
@@ -1328,6 +1377,7 @@
     // 完全没碰到塔顶：直接掉下去
     if (Math.abs(dx) >= supHalf + cur.w / 2 - 1) {
       combo = 0;
+      undo = [];
       dropAway([cur], cur.x, cur.y, dx > 0 ? 1 : -1, false, fallV);
       gameOver();
       return;
@@ -1335,8 +1385,9 @@
     cur.x -= sw;
 
     const precise = Math.abs(dx) <= PRECISE_TOL;
-    // 照录屏：精准 +3（不自动对正，落在哪就在哪），其余只要接住都 +2；第一块放到岛上没对准只有 +1
-    const pts = precise ? 3 : sup ? 2 : 1;
+    // 精准不自动对正，落在哪就在哪；加分随连击递增（此刻 combo 还是放这块之前的次数）。
+    // 其余只要接住都 +2；第一块放到岛上没对准只有 +1（这两条照录屏）
+    const pts = precise ? PRECISE_PTS[Math.min(combo, PRECISE_PTS.length - 1)] : sup ? 2 : 1;
     tower.push(cur);
 
     // 稳不稳：从上往下累加重心，哪一层的重心超出它和下面那块的接触范围，这一层以上整段翻倒
@@ -1360,7 +1411,8 @@
     if (failAt >= 0) {
       combo = 0;
       const part = tower.splice(failAt);
-      effects.push({ type: 2, x: cur.x, y: cur.y, w: cur.w, h: cur.h, t: 0, dur: 0.32, k: false, sp: null, sub2: null });
+      undo = part.slice(0, -1).map((b) => Object.assign({}, b));     // 复活时要立回去的（刚放的这块不算）
+      effects.push({ type: 2, x: cur.x, y: cur.y, w: cur.w, h: cur.h, t: 0, dur: 0.32, k: false, sp: null });
       sound.place();
       // 翻下去的这一段换回画面上的位置（带上此刻的摇晃），之后按普通物体掉下去，画面不跳
       for (let i = 0; i < part.length; i++) part[i].x += swayAt(part[i].y + part[i].h / 2);
@@ -1381,7 +1433,7 @@
     // 落地：整座塔跟着往下一沉再弹回（录屏里约 3 像素），下面那块沉得少一些
     cur.dip = 0; cur.dipA = 5;
     if (sup && sup.dip >= DIP_DUR) { sup.dip = 0; sup.dipA = 1.8; }
-    effects.push({ type: 2, x: cur.x, y: cur.y, w: cur.w, h: cur.h, t: 0, dur: 0.32, k: false, sp: null, sub2: null });
+    effects.push({ type: 2, x: cur.x, y: cur.y, w: cur.w, h: cur.h, t: 0, dur: 0.32, k: false, sp: null });
 
     // 落地晃动（照录屏）：压在方块上放得再偏也不晃；压在圆柱上、探出了圆柱边缘才晃，探出越多歪得越多
     cur.wob = 0;
@@ -1416,7 +1468,8 @@
     if (!cur) return;
     pendB = null;
     floors++;
-    score += pendPts;
+    const bonus = pendPrecise && combo % BONUS_EVERY === 0;     // 连着精准满 10、20、30…次
+    score += pendPts + (bonus ? BONUS_PTS : 0);
 
     // 连续精准奖励：刚放的积木变宽，下一块更好放
     let widened = false;
@@ -1441,19 +1494,32 @@
     }
     effects.push({
       type: 1, x: cur.x, y: cur.y + cur.h, w: 0, h: 0, t: 0, dur: 0.63, k: false,   // 照录屏：+N 一共亮 0.63 秒
-      sp: ptsSprite(pendPts), sub2: null,
+      sp: ptsSprite(pendPts),
     });
-    accSound = widened ? 1 : pendPrecise && combo >= 2 ? 2 : 0;
+    accSound = bonus ? 3 : widened ? 1 : pendPrecise && combo >= 2 ? 2 : 0;
     if (widened) { hintStep = 0; showHint('平台变宽', 1.3, true); }
     else if (hintStep === 3) { hintStep = 4; showHint('接住了', 0.3, false); }
     else if (hintStep === 4) { hintStep = 0; showHint('又接住一块', 0.3, false); }
-    effects.push({ type: 0, x: cur.x, y: cur.y + cur.h, w: cur.w, h: cur.h, t: 0, dur: 0.5, k: pendPrecise, sp: null, sub2: null });
+    effects.push({ type: 0, x: cur.x, y: cur.y + cur.h, w: cur.w, h: cur.h, t: 0, dur: 0.5, k: pendPrecise, sp: null });
     updateScore(true);
     syncCombo();
   }
 
   function afterSettle() {
     accept();
+    if (accSound === 3) {
+      // 连着对准满 10 次：先弹奖励，收掉以后再过关或出下一块
+      sound.combo(combo);
+      sound.bonus();
+      accSound = 0;
+      showReward();
+      return;
+    }
+    goOn();
+  }
+
+  // 计分以后往下走：到站就弹过关横幅，否则出下一块
+  function goOn() {
     const z = zoneFor(floors);
     if (z > zoneIdx) {
       zoneIdx = z;
@@ -1497,17 +1563,51 @@
     bannerOn = true;
   }
 
+  // 奖励弹窗上炸开的小星星和彩点，只建一次：26 片，往四周散，方向、远近、转角各不相同
+  (function buildBurst() {
+    const colors = ['#ffd84f', '#fff3b8', '#ff8a5c', '#8ec1ff', '#a5e8c4', '#f7a6cf'];
+    for (let i = 0; i < 26; i++) {
+      const el = document.createElement('i');
+      const a = i / 26 * TAU + (Math.random() - 0.5) * 0.2, r = 96 + Math.random() * 74;
+      el.className = i % 3 ? 'star' : 'dot';
+      el.style.background = colors[i % colors.length];
+      el.style.setProperty('--x', `${(Math.cos(a) * r).toFixed(0)}px`);
+      el.style.setProperty('--y', `${(Math.sin(a) * r * 0.9 - 14).toFixed(0)}px`);
+      el.style.setProperty('--f', `${(36 + Math.random() * 44).toFixed(0)}px`);
+      el.style.setProperty('--r', `${((Math.random() - 0.5) * 260).toFixed(0)}deg`);
+      ui.rewardBurst.appendChild(el);
+    }
+    ui.rewardNum.textContent = `+${BONUS_PTS}`;
+  })();
+
+  function showReward() {
+    ui.rewardText.textContent = `连续对准 ${combo} 次`;
+    ui.reward.classList.remove('out');
+    ui.reward.classList.add('show');
+    rewardOn = true;
+    phase = 'reward';
+    rewardT = REWARD_DUR;
+    vibrate(25);
+  }
+
+  function hideReward() {
+    if (!rewardOn) return;
+    ui.reward.classList.remove('show', 'out');
+    rewardOn = false;
+  }
+
   function hideBanner() {
     if (!bannerOn) return;
     ui.zone.classList.remove('show');
     bannerOn = false;
   }
 
-  // 第 f 层有多高（照录屏）：每一站里每层涨同样的倍数，所以越往上涨得越快。
-  // 前两站的起止高度和录屏一样（10 米 → 2 千米 → 13.9 千米），太空从 100 千米开始
+  // 第 f 层有多高：每层涨固定的倍数，所以越往上涨得越快
   function altText(f) {
-    const i = zoneFor(f), a = ZONES[i], b = ZONES[i + 1];
-    const m = a.alt * (b ? Math.pow(b.alt / a.alt, (f - a.from) / (b.from - a.from)) : Math.pow(ALT_LAST, f - a.from));
+    let i = 0;
+    while (i + 1 < ALT_FLOORS.length && f >= ALT_FLOORS[i + 1]) i++;
+    const d = f - ALT_FLOORS[i];
+    const m = ALT_M[i] * (i + 1 < ALT_M.length ? Math.pow(ALT_M[i + 1] / ALT_M[i], d / (ALT_FLOORS[i + 1] - ALT_FLOORS[i])) : Math.pow(ALT_LAST, d));
     if (m < 995) return Math.round(m / 10) * 10 + ' m';
     const km = m / 1000;
     if (km < 99.95) return km.toFixed(1) + ' km';
@@ -1531,7 +1631,7 @@
     ui.score.textContent = String(score);
     syncTag();
     // 有历史纪录时显示“最佳 N”，本局超过了就提示“新纪录！”；第一次玩不显示
-    const text = best <= 0 ? '' : score > best ? '新纪录！' : `最佳 ${best}`;
+    const text = runBest <= 0 ? '' : score > runBest ? '新纪录！' : `最佳 ${runBest}`;
     if (text !== hudBestShown) {
       const rowChanged = !text !== !hudBestShown;      // “最佳”这一行出现或消失，顶栏高度变了，塔的位置要重算
       ui.hudBest.textContent = text; hudBestShown = text;
@@ -1586,9 +1686,9 @@
     hintStep = 0; hideHint();
     // 分数栏和暂停按钮都留着，0.8 秒后和结算一起瞬间切换（录屏如此）；这段时间点暂停不起作用
     if (floors > far) { far = floors; store.set(KEY_FAR, far); }
-    lastIsNew = score > best;
-    prevBest = best;
-    if (lastIsNew) {
+    lastIsNew = score > runBest;
+    prevBest = runBest;
+    if (score > best) {            // 弹出复活之前就先存好，这时关掉页面也不会丢
       best = score;
       store.set(KEY_BEST, best);
     }
@@ -1608,6 +1708,80 @@
     ui.statCombo.textContent = String(maxCombo);
     ui.resultBest.textContent = !lastIsNew ? `最佳纪录 ${best} 分`
       : prevBest > 0 ? `新纪录 · 比之前高 ${score - prevBest} 分` : '第一次纪录';
+  }
+
+  // ---------- 复活：每局一次，退回到最后一块落下之前 ----------
+  // 塔顶正中再放一块质量 m 的积木，整座塔离翻倒有多近：0 很稳，1 刚好要倒
+  function leanWith(m) {
+    let M = m, MX = m * topX(), worst = 0;
+    for (let i = tower.length - 1; i >= 0; i--) {
+      const b = tower[i], below = i > 0 ? tower[i - 1] : null;
+      M += b.mass; MX += b.mass * b.x;
+      const lo = Math.max(b.x - b.w / 2, below ? below.x - below.w / 2 : CX - GROUND_HALF);
+      const hi = Math.min(b.x + b.w / 2, below ? below.x + below.w / 2 : CX + GROUND_HALF);
+      if (hi <= lo) return 2;
+      worst = Math.max(worst, Math.abs(MX / M - (lo + hi) / 2) / ((hi - lo) / 2));
+    }
+    return worst;
+  }
+
+  // 塔太歪时朝最底下那块收拢，一次收一成，收到能稳稳地再放一块为止。原来的位置记在 mx 里，动画从那里移过来
+  function straighten() {
+    const n = tower.length;
+    const xs = tower.map((b) => b.x);
+    const room = Math.max(0, GROUND_HALF - tower[0].w / 2);
+    const ax = Math.max(CX - room, Math.min(CX + room, xs[0]));     // 最底下那块整个在岛上
+    const m = tower[n - 1].mass;
+    for (let f = 9; f >= 0 && leanWith(m) > MEND_LEAN; f--) {
+      for (let i = 0; i < n; i++) tower[i].x = ax + (xs[i] - xs[0]) * f / 10;
+    }
+    for (let i = 0; i < n; i++) tower[i].mx = i < mendFrom ? xs[i] - tower[i].x : 0;
+    swLean = Math.min(swLean, leanWith(0));
+  }
+
+  function showRevive() {
+    mode = 'revive';
+    overAt = performance.now();
+    ui.reviveInfo.textContent = `本局 ${score} 分 · ${floors} 层`;
+    ui.reviveScreen.classList.remove('armed');
+    ui.reviveScreen.classList.add('show');
+    setTimeout(() => { if (mode === 'revive') ui.reviveScreen.classList.add('armed'); }, RESTART_GUARD);
+    try { ui.reviveBtn.focus({ preventScroll: true }); } catch (e) { ui.reviveBtn.focus(); }
+  }
+
+  const reviveReady = () => mode === 'revive' && performance.now() - overAt >= RESTART_GUARD;
+
+  function skipRevive() {
+    if (!reviveReady()) return;
+    ui.reviveScreen.classList.remove('show', 'armed');
+    undo = [];
+    showResult();
+  }
+
+  function revive() {
+    if (!reviveReady()) return;
+    revived = true;
+    ui.reviveScreen.classList.remove('show', 'armed');
+    blurActive();
+    mendFrom = tower.length;
+    for (let i = 0; i < undo.length; i++) {
+      const b = undo[i];
+      b.wob = WOB_DUR; b.dip = DIP_DUR; b.gt = 1; b.fade = 0;
+      tower.push(b);
+    }
+    undo = [];
+    straighten();
+    swH = Math.max(60, topSurface());
+    const t = tower[tower.length - 1];
+    effects.push({ type: 0, x: t.x, y: t.y + t.h, w: t.w, h: t.h, t: 0, dur: 0.5, k: true, sp: null });
+    mend = 1;
+    phase = 'mend';
+    mode = 'playing';
+    ui.hud.classList.remove('hide');
+    ui.pauseBtn.hidden = false;
+    sound.unlock();
+    sound.bonus();
+    showHint('复活成功', 1.3, true);
   }
 
   function showResult() {
@@ -1663,7 +1837,7 @@
     pausedDirty = true;
     ui.pauseInfo.textContent = `${score} 分 · ${floors} 层`;
     ui.pauseScreen.classList.add('show');
-    ui.zone.classList.add('under');
+    ui.zone.classList.add('under'); ui.reward.classList.add('under');
     ui.pauseBtn.hidden = true;
     try { ui.resumeBtn.focus({ preventScroll: true }); } catch (e) { ui.resumeBtn.focus(); }
   }
@@ -1672,7 +1846,7 @@
     if (!paused) return;
     paused = false;
     ui.pauseScreen.classList.remove('show');
-    ui.zone.classList.remove('under');
+    ui.zone.classList.remove('under'); ui.reward.classList.remove('under');
     ui.pauseBtn.hidden = false;
     blurActive();
     sound.unlock();
@@ -1695,7 +1869,7 @@
     ui.pauseScreen.classList.remove('show');
     ui.result.classList.toggle('cut', cut === true);      // 淡到一半的卡片跟着瞬间消失，不压在首页上
     ui.result.classList.remove('show', 'armed', 'leaving');
-    ui.zone.classList.remove('under');
+    ui.zone.classList.remove('under'); ui.reward.classList.remove('under');
     blurActive();
     ui.startBest.textContent = homeBestText();
     resetRun(true);
@@ -1746,7 +1920,17 @@
       } else if (phase === 'settle') {
         settleT -= dt;
         if (settleT <= 0) afterSettle();
-        else if (settleT < PREP_AT) prepSprites();
+        else if (settleT < PREP_AT) prepSprites(floors + 1);
+      } else if (phase === 'mend') {
+        mend = Math.max(0, mend - dt / MEND_DUR);
+        const a = clamp01(((1 - mend) * MEND_DUR - MEND_WAIT) / 0.3);
+        for (let i = mendFrom; i < tower.length; i++) tower[i].fade = a;
+        if (mend === 0) spawn(); else prepSprites(floors);
+      } else if (phase === 'reward') {
+        const t0 = rewardT, t1 = REWARD_DUR - REWARD_HOLD;
+        rewardT -= dt;
+        if (t0 > t1 && rewardT <= t1) ui.reward.classList.add('out');
+        if (rewardT <= 0) { hideReward(); goOn(); }
       } else if (phase === 'banner') {
         bannerT -= dt;
         if (bannerT <= BANNER_DUR - BANNER_HOLD) hideBanner();
@@ -1798,13 +1982,15 @@
     if (mode === 'dying' || mode === 'over') {
       dyingT += dt;
       camTarget = camY; zoomTarget = zoom; cxTarget = camX; vxTarget = viewX;
-      if (dyingT > OVER_UI) {
-        if (!ui.hud.classList.contains('hide')) { ui.hud.classList.add('hide'); ui.pauseBtn.hidden = true; }
+      if (mode === 'dying' && dyingT > OVER_UI) {      // 录屏：落地后约 0.8 秒，分数栏一消失弹窗就出来
+        ui.hud.classList.add('hide'); ui.pauseBtn.hidden = true;
+        if (!revived && floors > 0) showRevive(); else showResult();     // 一块都没叠上就没什么可复活的
+      }
+      if (mode === 'over') {
         const v = overView();
         camTarget = v.cam; zoomTarget = v.z; cxTarget = CX; vxTarget = v.x;
       }
       rate = 3;
-      if (mode === 'dying' && dyingT > OVER_UI) showResult();   // 录屏：落地后约 0.8 秒，分数栏一消失弹窗就出来
     } else if (mode === 'ready') {
       zoomTarget = readyZoom;
       camTarget = (readyY - H / 2) / (s * readyZoom);
@@ -1822,7 +2008,7 @@
     camX += (cxTarget - camX) * k;
     viewX += (vxTarget - viewX) * k;
 
-    const altTarget = mode === 'ready' ? 0 : Math.min(SKY_MAX, floors * SKY_PER_FLOOR);
+    const altTarget = mode === 'ready' ? 0 : skyFor(floors);
     skyAlt += (altTarget - skyAlt) * (1 - Math.exp(-dt * 1.5));
 
 
@@ -2015,7 +2201,7 @@
 
   // sway：塔上的积木跟着整塔摇晃——挪到弧上该在的位置，再顺着弧的斜率绕自己的中心转一点（最多一两度）
   function drawPlaced(b, alpha, sway) {
-    const bx = ROX + b.x * RS, by = ROY - b.y * RS;
+    const bx = ROX + (mend > 0 && sway ? b.x + b.mx * mend * mend : b.x) * RS, by = ROY - b.y * RS;
     let tf = false;
     if (sway && swU !== 0) {
       const yc = b.y + b.h * 0.5, cy = ROY - yc * RS;
@@ -2115,7 +2301,7 @@
     for (let i = lo; i < tower.length; i++) {
       const b = tower[i];
       if (b.y + b.yb > viewTop) break;
-      drawPlaced(b, 1, true);
+      drawPlaced(b, b.fade, true);
     }
 
     drawAim();
@@ -2178,7 +2364,6 @@
       const alpha = p < 0.52 ? 1 : 1 - (p - 0.52) / 0.48;
       const sp = fx.sp;
       drawSprite(sp.cv, x, y, sp.w, sp.h, alpha);
-      if (fx.sub2) drawSprite(fx.sub2.cv, x, y - 22 * s, fx.sub2.w, fx.sub2.h, alpha);   // “变宽”写在 +3 上面，不压光圈
     }
     ctx.globalAlpha = 1;
   }
@@ -2220,6 +2405,8 @@
   ui.startBtn.addEventListener('click', startGame);
   ui.restartBtn.addEventListener('click', restart);
   ui.resultHome.addEventListener('click', leaveResult);
+  ui.reviveBtn.addEventListener('click', revive);
+  ui.skipBtn.addEventListener('click', skipRevive);
   ui.pauseBtn.addEventListener('click', pause);
   ui.resumeBtn.addEventListener('click', resume);
   ui.homeBtn.addEventListener('click', () => goHome());
@@ -2243,15 +2430,15 @@
     const onButton = !!active && active.tagName === 'BUTTON';
 
     // 弹窗里 Tab 只在弹窗的按钮之间切换
-    if (e.key === 'Tab' && (mode === 'over' || paused)) {
+    if (e.key === 'Tab' && (mode === 'over' || mode === 'revive' || paused)) {
       if (leaving) { e.preventDefault(); return; }
       e.preventDefault();
       if (paused) (active === ui.resumeBtn ? ui.homeBtn : ui.resumeBtn).focus();
       else {
-        // 结算卡片：回到首页 → 再来一局 → 声音，Shift+Tab 反过来
-        const order = [ui.resultHome, ui.restartBtn, ui.mute];
+        // 结算卡片：回到首页 → 再来一局 → 声音，Shift+Tab 反过来；复活弹窗：复活 → 看成绩 → 声音
+        const order = mode === 'revive' ? [ui.reviveBtn, ui.skipBtn, ui.mute] : [ui.resultHome, ui.restartBtn, ui.mute];
         const i = order.indexOf(active);
-        order[(i < 0 ? 1 : i + (e.shiftKey ? order.length - 1 : 1)) % order.length].focus();
+        order[(i < 0 ? (mode === 'revive' ? 0 : 1) : i + (e.shiftKey ? order.length - 1 : 1)) % order.length].focus();
       }
       return;
     }
@@ -2263,6 +2450,12 @@
       return;
     }
 
+    if (e.key === 'Escape' && mode === 'revive') {
+      e.preventDefault();
+      if (!e.repeat) skipRevive();
+      return;
+    }
+
     const isAction = e.code === 'Space' || e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowDown';
     if (!isAction) return;
     if (onButton) return;              // 焦点在按钮上就交给按钮自己处理
@@ -2270,6 +2463,7 @@
     if (e.repeat || paused) return;
     if (mode === 'playing') { sound.unlock(); drop(); }
     else if (mode === 'ready') startGame();
+    else if (mode === 'revive') revive();
     else if (mode === 'over') restart();
   });
 
@@ -2297,7 +2491,7 @@
       get state() {
         const t = tower.length ? tower[tower.length - 1] : null;
         return {
-          mode, phase, paused, score, floors, combo, maxCombo, perfects, best, zone: zoneIdx, timeLeft,
+          mode, phase, paused, revived, mend, xs: tower.map((b) => b.x), score, floors, combo, maxCombo, perfects, best, zone: zoneIdx, timeLeft,
           tower: tower.length, groups: groups.length, effects: effects.length,
           current: current && { x: current.x, y: current.y, w: current.w, h: current.h, type: current.type, falling: current.falling, hasSprite: current.sprK === spriteK },
           top: t && { x: t.x, y: t.y, w: t.w, h: t.h, type: t.type, cyl: t.cyl, wobA: t.wobA, wob: t.wob, tilt: t.wobA > 0 && t.wob < WOB_DUR ? t.wobDir * wobAngle(t) : 0 },
@@ -2306,7 +2500,7 @@
           camY, camX, zoom, viewX, skyAlt, W, H, s, DPR, over: { ...over },
         };
       },
-      drop, startGame, restart, pause, resume, goHome,
+      drop, startGame, restart, pause, resume, goHome, revive, skipRevive, leanWith,
       sound,
       // 把摇摆中的积木停在“塔顶中心（画面上的，含整塔摇晃）+ offset”的位置
       align(offset) {
@@ -2318,7 +2512,7 @@
       place(offset) {
         AB.align(offset);
         drop();
-        for (let i = 0; i < 400 && mode === 'playing' && !(phase === 'swing' && current && !current.falling); i++) {
+        for (let i = 0; i < 600 && mode === 'playing' && !(phase === 'swing' && current && !current.falling); i++) {
           if (current && current.falling) current.x = topX() + swayAt(topSurface() + current.h / 2) + (offset || 0);   // 和 land() 的换算一致
           update(1 / 60);
         }
