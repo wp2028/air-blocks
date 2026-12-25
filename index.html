@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#6cc3f7">
 <meta name="format-detection" content="telephone=no">
-<title>星星积木</title>
+<title>摘星积木</title>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <div id="app">
-  <canvas id="stage" role="img" aria-label="星星积木游戏画面"></canvas>
+  <canvas id="stage" role="img" aria-label="摘星积木游戏画面"></canvas>
 
   <div class="hud hide" id="hud" aria-hidden="true">
     <div class="stage-tag"><span class="stage-icon" id="tagIcon"></span><b id="tagName">浮岛</b><span class="stage-alt" id="tagAlt">10 m</span></div>
@@ -81,7 +81,20 @@
   </div>
 
   <div class="overlay start show" id="startScreen">
-    <h1 class="title">星星积木</h1>
+    <h1 class="title" id="gameTitle" aria-label="摘星积木">
+      <svg class="title-art" viewBox="0 0 300 70" aria-hidden="true">
+        <defs>
+          <linearGradient id="ttGold" gradientUnits="userSpaceOnUse" x1="0" y1="4" x2="0" y2="66"><stop offset="0" stop-color="#fffbd9"/><stop offset=".36" stop-color="#ffe15c"/><stop offset=".68" stop-color="#ffb02e"/><stop offset="1" stop-color="#ff7446"/></linearGradient>
+          <g id="ttText" font-size="64" font-weight="900" text-anchor="middle"><text x="42" y="59" transform="rotate(-4 42 35)">摘</text><text x="114" y="57" transform="rotate(3 114 35)">星</text><text x="186" y="59" transform="rotate(-3 186 35)">积</text><text x="258" y="57" transform="rotate(4 258 35)">木</text></g>
+        </defs>
+        <use href="#ttText" y="11" class="tt-shadow"/>
+        <use href="#ttText" y="5" class="tt-side"/>
+        <use href="#ttText" class="tt-edge"/>
+        <use href="#ttText" fill="url(#ttGold)"/>
+      </svg>
+      <svg class="title-star s1" viewBox="-14 -14 28 28" aria-hidden="true"><path d="M0 -9L2.7 -3.7L8.6 -2.8L4.4 1.4L5.3 7.3L0 4.6L-5.3 7.3L-4.4 1.4L-8.6 -2.8L-2.7 -3.7Z" fill="#ffe27a" stroke="#2f41a0" stroke-width="8" stroke-linejoin="round" paint-order="stroke"/><path d="M0 -9L2.7 -3.7L8.6 -2.8L4.4 1.4L5.3 7.3L0 4.6L-5.3 7.3L-4.4 1.4L-8.6 -2.8L-2.7 -3.7Z" fill="#ffe27a" stroke="#ffe27a" stroke-width="2.5" stroke-linejoin="round"/></svg>
+      <svg class="title-star s2" viewBox="-14 -14 28 28" aria-hidden="true"><path d="M0 -9L2.7 -3.7L8.6 -2.8L4.4 1.4L5.3 7.3L0 4.6L-5.3 7.3L-4.4 1.4L-8.6 -2.8L-2.7 -3.7Z" fill="#ffe27a" stroke="#2f41a0" stroke-width="8" stroke-linejoin="round" paint-order="stroke"/><path d="M0 -9L2.7 -3.7L8.6 -2.8L4.4 1.4L5.3 7.3L0 4.6L-5.3 7.3L-4.4 1.4L-8.6 -2.8L-2.7 -3.7Z" fill="#ffe27a" stroke="#ffe27a" stroke-width="2.5" stroke-linejoin="round"/></svg>
+    </h1>
     <p class="subtitle">积木在空中左右摇摆<br>点一下放下它，叠稳了别让塔倒</p>
     <p class="start-best" id="startBest"></p>
     <button class="primary-btn pulse" id="startBtn" type="button">开始游戏</button>

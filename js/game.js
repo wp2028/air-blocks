@@ -1,4 +1,4 @@
-/* 星星积木 —— 纯前端、离线可玩，不依赖任何外部资源
+/* 摘星积木 —— 纯前端、离线可玩，不依赖任何外部资源
  *
  * 玩法：积木在塔顶上方左右摇摆，点一下松手，它按重力落到塔顶。
  * 放偏了会晃一晃；只要上面所有积木的重心超出了和下面那块的接触范围，这一段就会翻倒，塔倒了游戏结束。
@@ -85,6 +85,7 @@
   // 和过关层数无关；第 50 层到太空时正好 100 千米。再往上每层涨 ALT_LAST 倍
   const ALT_FLOORS = [0, 12, 25, 50], ALT_M = [10, 2000, 13900, 100000];
   const ALT_LAST = 1.15;
+  const ALT_UNITS = [[1e4, ' 万 km'], [1e8, ' 亿 km'], [9.46e12, ' 光年'], [9.46e16, ' 万光年'], [9.46e20, ' 亿光年']];   // 每个单位等于多少千米
   // 摇摆一个来回的秒数：照录屏量的，每叠一层快约 1%
   // （第 0 层约 3.4 秒，第 12 层约 3.1 秒，第 24 层约 2.8 秒），最快 2.4 秒
   const SWING_F0 = 0.2915, SWING_DF = 0.00276, SWING_MIN = 2.4;
@@ -115,7 +116,7 @@
     timer: $('timer'), timerArc: $('timerArc'), timerNum: $('timerNum'),
     reward: $('reward'), rewardText: $('rewardText'), rewardNum: $('rewardNum'), rewardBurst: $('rewardBurst'),
     zone: $('zone'), zoneKicker: $('zoneKicker'), zoneName: $('zoneName'), zoneDesc: $('zoneDesc'), zoneNext: $('zoneNext'), confetti: $('confetti'),
-    start: $('startScreen'), startBest: $('startBest'), startBtn: $('startBtn'),
+    start: $('startScreen'), title: $('gameTitle'), startBest: $('startBest'), startBtn: $('startBtn'),
     pauseScreen: $('pauseScreen'), pauseInfo: $('pauseInfo'), resumeBtn: $('resumeBtn'), homeBtn: $('homeBtn'),
     reviveScreen: $('reviveScreen'), revivePic: $('revivePic'), reviveInfo: $('reviveInfo'), reviveBtn: $('reviveBtn'), skipBtn: $('skipBtn'),
     result: $('result'), card: document.querySelector('.result-card'), resultHome: $('resultHome'), resultLabel: $('resultLabel'),
@@ -1105,9 +1106,27 @@
       k: (0.7 + Math.random() * 0.7) / 1.4,
       sp: 4 + Math.random() * 10,
       v: i % 2,
+      off: 0,                    // 在首页要上下挪多少像素，才不压在标题文字后面
     });
   }
   const CLOUD_PERIOD = CLOUDS.length * CLOUD_GAP;
+  // 云在屏幕上的高度（还没算为首页文字挪开的部分）
+  function cloudY(c, cam) {
+    const rel = c.y - cam * c.p;
+    return H * 0.5 - (((rel % CLOUD_PERIOD) + CLOUD_PERIOD * 1.5) % CLOUD_PERIOD - CLOUD_PERIOD / 2) * s;
+  }
+  // 首页：和标题、副标题、最高分那几行同一高度的云，就近挪到文字上面或下面。
+  // 原来压得越深挪得越远，免得几朵云排成一条线。进游戏后也留在新位置，开局时云不会多动一下
+  function clearTitle(top, bottom) {
+    const cam = (readyY - H / 2) / (s * readyZoom);
+    for (let i = 0; i < CLOUDS.length; i++) {
+      const c = CLOUDS[i], rr = sprites.cloudR * c.k, y = cloudY(c, cam);
+      const hi = top - rr * 0.95, lo = bottom + rr;      // 云底不低于 top、云顶不高于 bottom 时，云心所在的高度
+      const up = (hi - y) * 1.5, down = (lo - y) * 1.5;
+      // 往上挪会只剩一截云底露在屏幕顶上的，改成往下挪
+      c.off = y <= hi || y >= lo ? 0 : -up < down && y + up > rr * 0.3 ? up : down;
+    }
+  }
 
   const STARS = [];
   for (let i = 0; i < 110; i++) {
@@ -1196,6 +1215,7 @@
     // 竖屏很窄，积木会摆到左上角那一列下面，要把提示小牌那一行也让出来；横屏摆不到那里
     const hudBottom = ui.hud.offsetTop + (W < H ? ui.tapHint.offsetTop + 28 : ui.combo.offsetTop + 30);
     playY = Math.min(H - 40 * s, Math.max(0.6 * H, hudBottom + 12 + (GAP + 85) * s));
+    clearTitle(ui.title.offsetTop - 8, textBottom);
   }
 
   // 结束时把整座塔缩放到结算卡片旁边的空白里，方便截图
@@ -1611,7 +1631,12 @@
     if (m < 995) return Math.round(m / 10) * 10 + ' m';
     const km = m / 1000;
     if (km < 99.95) return km.toFixed(1) + ' km';
-    return km < 9999.5 ? Math.round(km) + ' km' : (km / 10000).toFixed(1) + ' 万 km';
+    if (km < 9999.5) return Math.round(km) + ' km';
+    // 再高就换大单位，牌子上最多四位数：万 km → 亿 km → 光年 → 万光年 → 亿光年
+    let u = ALT_UNITS.length - 1;
+    while (u > 0 && km < ALT_UNITS[u][0]) u--;
+    const v = Math.min(9999, km / ALT_UNITS[u][0]);
+    return (v < 99.95 ? v.toFixed(1) : Math.round(v)) + ALT_UNITS[u][1];
   }
 
   // 关卡牌：和分数同一刻更新，过关时站名、图标一起换
@@ -1677,6 +1702,12 @@
     }
   }
 
+  // 存纪录。塔倒、暂停（回首页要先暂停，切到后台也会自动暂停）、关掉页面时都存一次，玩到一半离开也不会白玩
+  function saveRecord() {
+    if (floors > far) { far = floors; store.set(KEY_FAR, far); }
+    if (score > best) { best = score; store.set(KEY_BEST, best); }
+  }
+
   function gameOver(missDelay) {
     mode = 'dying';
     dyingT = 0;
@@ -1685,13 +1716,9 @@
     vibrate(40);
     hintStep = 0; hideHint();
     // 分数栏和暂停按钮都留着，0.8 秒后和结算一起瞬间切换（录屏如此）；这段时间点暂停不起作用
-    if (floors > far) { far = floors; store.set(KEY_FAR, far); }
     lastIsNew = score > runBest;
     prevBest = runBest;
-    if (score > best) {            // 弹出复活之前就先存好，这时关掉页面也不会丢
-      best = score;
-      store.set(KEY_BEST, best);
-    }
+    saveRecord();
     hideBanner();
     syncCombo();
     fillResult();          // 先填好文字，卡片高度才准
@@ -1835,6 +1862,7 @@
     if (mode !== 'playing' || paused) return;
     paused = true;
     pausedDirty = true;
+    saveRecord();
     ui.pauseInfo.textContent = `${score} 分 · ${floors} 层`;
     ui.pauseScreen.classList.add('show');
     ui.zone.classList.add('under'); ui.reward.classList.add('under');
@@ -2087,9 +2115,7 @@
     const span = W + margin * 2;
     for (let i = 0; i < CLOUDS.length; i++) {
       const c = CLOUDS[i];
-      let rel = c.y - camY * c.p;
-      rel = ((rel % CLOUD_PERIOD) + CLOUD_PERIOD * 1.5) % CLOUD_PERIOD - CLOUD_PERIOD / 2;
-      const y = H * 0.5 - rel * s;
+      const y = cloudY(c, camY) + c.off;
       const rr = R * c.k;
       if (y < -rr * 2 || y > H + rr * 2) continue;
       const x = ((c.u * span + time * c.sp * s) % span) - margin;
@@ -2469,6 +2495,7 @@
 
   // 切到后台自动暂停，回来时不会错过倒计时
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+  window.addEventListener('pagehide', saveRecord);
   document.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('resize', () => { resizePending = true; });
 

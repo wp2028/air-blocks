@@ -442,13 +442,20 @@ body {
   cursor: pointer;
 }
 
+/* 标题：金色渐变的字，外面一圈深蓝圆角描边，下面压一层更深的当厚度。用 SVG 画，描边的角才是圆的 */
 .title {
+  position: relative;
   font-size: clamp(42px, 12.5vmin, 64px);
   font-weight: 900;
-  letter-spacing: 6px;
-  line-height: 1.1;
-  text-shadow: 0 4px 0 #ff8a5c, 0 12px 30px rgba(20, 40, 90, .25);
 }
+.title-art { display: block; width: 4.7em; height: 1.1em; overflow: visible; }
+.tt-edge { fill: #2f41a0; stroke: #2f41a0; stroke-width: 13px; stroke-linejoin: round; }
+.tt-side { fill: #1c2766; stroke: #1c2766; stroke-width: 13px; stroke-linejoin: round; }
+.tt-shadow { fill: rgba(20, 40, 100, .2); stroke: rgba(20, 40, 100, .2); stroke-width: 13px; stroke-linejoin: round; }
+.title-star { position: absolute; width: .46em; height: .46em; animation: twinkle 2.6s ease-in-out infinite; }
+.title-star.s1 { right: -.1em; top: -.3em; }
+.title-star.s2 { left: -.16em; bottom: -.22em; width: .34em; height: .34em; animation-delay: -1.3s; }
+@keyframes twinkle { 0%, 100% { transform: scale(1) rotate(-8deg); } 50% { transform: scale(.72) rotate(10deg); } }
 
 .subtitle {
   margin-top: 18px;
@@ -506,7 +513,7 @@ body {
 }
 .primary-btn.pulse { animation: pulse 1.8s ease-in-out infinite; }
 .primary-btn.pulse:active { animation: none; }
-.overlay:not(.show) .pulse { animation-play-state: paused; }   /* 浮层隐藏后动画停掉 */
+.overlay:not(.show) .pulse, .overlay:not(.show) .title-star { animation-play-state: paused; }   /* 浮层隐藏后动画停掉 */
 
 @media (hover: hover) and (pointer: fine) {
   .primary-btn:hover { background: linear-gradient(180deg, #ff9a78, #ff7357); }
@@ -646,7 +653,7 @@ body {
   .result {
     align-items: center;
     justify-content: flex-end;
-    padding: 12px calc(env(safe-area-inset-right, 0px) + 20px) 12px 12px;
+    padding: 12px calc(env(safe-area-inset-right, 0px) + 62px) 12px 12px;      /* 右边让出声音按钮那一列 */
     background: linear-gradient(90deg, rgba(10, 20, 50, 0) 40%, rgba(10, 20, 50, .3));
   }
   .result-card { width: min(320px, 46vw); transform: translateX(28px) scale(.97); }
@@ -657,7 +664,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .primary-btn.pulse { animation: none; }
+  .primary-btn.pulse, .title-star { animation: none; }
   .confetti, .reward-burst { display: none; }
   .reward.show .reward-box, .reward.show .reward-star, .reward.show .reward-ribbon, .reward.show .reward-label, .reward.show .reward-num, .reward.show .reward-tip { animation-duration: .01s; animation-delay: 0s; }
   .reward.show .reward-rays { animation: none; }
