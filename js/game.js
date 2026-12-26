@@ -67,10 +67,6 @@
   const DPR_MAX = 2;
   const MAX_PIXELS = 3.2e6;      // 画布总像素上限
 
-  const KEY_BEST = 'airblocks.v2.best';
-  const KEY_MUTED = 'airblocks.muted';
-  const KEY_FAR = 'airblocks.v2.far';      // 最远叠到过第几层（首页写“最远抵达某站”用）
-
   // 积木大小：方块宽、圆柱宽、高，都在 [最小, 最大] 里随机取。第 1～30 层用大的，到星夜以后（31 层起）用小的
   const SIZE_BIG = { box: [76, 120], cyl: [90, 136], high: [58, 66] };
   const SIZE_SMALL = { box: [50, 90], cyl: [70, 109], high: [50, 66] };
@@ -91,21 +87,82 @@
   const SWING_F0 = 0.2915, SWING_DF = 0.00276, SWING_MIN = 2.4;
   const SPAWN_LEAD = 0.45;       // 新积木出现在离端点还差一点的地方，先往外走到头再折回（录屏如此）
 
-  // ---------- 本地存储（沙箱可能不给权限，失败就只存在内存里） ----------
-  const store = {
-    get(key, fallback) {
-      try {
-        const v = window.localStorage.getItem(key);
-        return v === null ? fallback : v;
-      } catch (e) { return fallback; }
-    },
-    set(key, value) {
-      try { window.localStorage.setItem(key, String(value)); } catch (e) { /* 忽略 */ }
-    },
-  };
+  // ---------- 小红书容器的接口（window.xhs；普通浏览器里没有） ----------
+  // 平台规定：调用前先核对客户端版本、方法在不在；版本不知道的一律当作不支持
+  const VER_STORAGE = 9460, VER_WINDOW = 9490, VER_VIBRATE = 9500;   // 各接口要求的最低客户端版本，9460 就是 9.46.0
+  const mini = () => (window.xhs && window.xhs.miniTool) || null;
+  const launchEnv = (launch) => (launch && launch.miniToolEnv) || {};
+  let clientVer = 0;               // 0 是不知道
+  // buildVersion 末三位是编译序号，去掉才是版本：9462004 → 9462
+  function readVersion(launch) {
+    const v = String(launchEnv(launch).buildVersion);
+    if (/^[1-9]\d{6,12}$/.test(v)) clientVer = Math.floor(Number(v) / 1000);
+  }
+  // 能直接读到最好，读不到再问一次
+  async function askVersion() {
+    if (!clientVer) readVersion(window.xhs && window.xhs.launchOptions);
+    const m = mini();
+    if (!clientVer && m && typeof m.getLaunchOptions === 'function') {
+      try { readVersion(await m.getLaunchOptions()); } catch (e) { /* 还是不知道 */ }
+    }
+  }
+  function can(ver, name) {
+    const m = mini();
+    return clientVer >= ver && !!m && typeof m[name] === 'function';
+  }
+
+  // ---------- 存档：最佳分数、最远层数、静音 ----------
+  // 只存在容器的 Storage 里。平台规定：没有这个接口、版本不知道、调用失败时，都不许改存浏览器自带的存储，
+  // 纪录只留在内存里，并写明没存上。普通浏览器里就是这样，关掉页面纪录就没了
+  const SAVE_KEY = 'airblocks.v2';
+  let savedBest = 0, savedFar = 0;    // 确认已经存住的纪录
+  let saveLoaded = false;             // 旧存档读到了，或确认没有。在这之前不写，免得盖掉更高的纪录
+  let saveBusy = false, saveDirty = false;
+  let muteTouched = false;            // 旧存档还没读到，玩家就动过声音开关：以玩家的为准
+  const unsaved = () => best > savedBest || far > savedFar;
+
+  async function readSave() {
+    await askVersion();
+    if (!can(VER_STORAGE, 'getStorage') || !can(VER_STORAGE, 'setStorage')) throw new Error('storage unavailable');
+    let text;
+    try { text = (await mini().getStorage({ key: SAVE_KEY })).data; } catch (e) {
+      // 从没存过时，有的客户端会报错。确认真的没有这个 key 才当作新玩家，否则就是没读到
+      const info = await mini().getStorageInfo();
+      if (!Array.isArray(info.keys) || info.keys.indexOf(SAVE_KEY) >= 0) throw e;
+    }
+    return (text && JSON.parse(text)) || {};
+  }
+
+  function mergeSave(d) {
+    const num = (v) => (v > 0 && v < Infinity ? Math.floor(v) : 0);
+    savedBest = num(d.best); savedFar = num(d.far);
+    best = Math.max(best, savedBest); far = Math.max(far, savedFar);
+    runBest = Math.max(runBest, savedBest);
+    if (!muteTouched && d.muted === true) { sound.muted = true; syncMute(); }
+  }
+
+  // 读旧存档、写新存档都走这里，一次只做一件；写的时候又有变化，写完接着写最新的
+  async function syncSave(write) {
+    if (write) saveDirty = true;
+    if (saveBusy) return;
+    saveBusy = true;
+    try {
+      if (!saveLoaded) { mergeSave(await readSave()); saveLoaded = true; }
+      while (saveDirty) {
+        saveDirty = false;
+        const d = { best, far, muted: sound.muted };
+        const res = await mini().setStorage({ key: SAVE_KEY, data: JSON.stringify(d) });
+        if (!res || res.errMsg !== 'setStorage:ok') throw new Error('setStorage not confirmed');
+        savedBest = d.best; savedFar = d.far;
+      }
+    } catch (e) { /* 没读到或没存上：纪录还在内存里，下次存的时候再试 */ }
+    saveBusy = false;
+    showRecord();
+  }
 
   // ---------- DOM ----------
   const $ = (id) => document.getElementById(id);
+  const app = $('app');
   const canvas = $('stage');
   // ?debug&soft 时强制用 CPU 绘制，用来测最坏情况下每帧的真实绘制耗时
   const softRender = /[?&]debug\b/.test(window.location.search) && /[?&]soft\b/.test(window.location.search);
@@ -135,7 +192,7 @@
   const ZONE_AT = [0, 0.11, 0.22, 0.384, 0.474, 0.569, 0.688];
   const sound = {
     ac: null,
-    muted: store.get(KEY_MUTED, '0') === '1',
+    muted: false,                  // 上次关过声音的话，读到存档时改过来（mergeSave）
     unlock() {
       if (this.muted) return null;
       if (!this.ac) {
@@ -205,10 +262,13 @@
   document.addEventListener('touchend', resumeAudio, { passive: true });
   document.addEventListener('keyup', resumeAudio, { passive: true });
 
-  function vibrate(ms) {
+  // 震动分轻、中、重三档。小红书里用平台的接口，安卓和 iPhone 都能震；普通浏览器用网页自带的，换成相近的毫秒数
+  const VIB_MS = { light: 12, medium: 25, heavy: 40 };
+  function vibrate(type) {
     try {
+      if (can(VER_VIBRATE, 'vibrateShort')) { mini().vibrateShort({ type }).catch(() => {}); return; }
       const ua = navigator.userActivation;
-      if (navigator.vibrate && (!ua || ua.hasBeenActive)) navigator.vibrate(ms);
+      if (navigator.vibrate && (!ua || ua.hasBeenActive)) navigator.vibrate(VIB_MS[type]);
     } catch (e) { /* 忽略 */ }
   }
 
@@ -352,11 +412,16 @@
   };
   const textSprites = new Map(); // 飘字位图，按文字缓存
 
-  function resize() {
-    W = Math.max(1, window.innerWidth);
-    H = Math.max(1, window.innerHeight);
-    DPR = Math.min(window.devicePixelRatio || 1, DPR_MAX);
-    if (W * H * DPR * DPR > MAX_PIXELS) DPR = Math.max(1, Math.sqrt(MAX_PIXELS / (W * H)));
+  function resize(force) {
+    const w = window.innerWidth, h = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, DPR_MAX);
+    if (w * h * dpr * dpr > MAX_PIXELS) dpr = Math.max(1, Math.sqrt(MAX_PIXELS / (w * h)));
+    watchDpr();
+    if (sprites.island && !force) {
+      if (!w || !h) return;                                               // 页面藏起来时有的客户端会报 0
+      if (w === W && h === H && dpr === DPR) { remeasure(); return; }     // 尺寸其实没变，不重建画布和位图
+    }
+    W = Math.max(1, w); H = Math.max(1, h); DPR = dpr;
     canvas.width = Math.round(W * DPR);
     canvas.height = Math.round(H * DPR);
     s = Math.min(W / LOGIC_W, H / 640);
@@ -365,12 +430,54 @@
     textSprites.clear();
     prewarm();
     if (current) ensureSprite(current);
-    measureReady();
-    if (mode === 'dying' || mode === 'over' || mode === 'revive') measureOverArea();
+    remeasure();
     if (mode !== 'dying' && mode !== 'over') viewX = W / 2;     // 游戏中改变窗口大小直接居中，不做滑动
     resizedFrame = true;
     pausedDirty = true;
-    watchDpr();
+  }
+
+  // 界面上的字和按钮挪了位置以后，重新量积木能用的地方
+  function remeasure() {
+    measureReady();
+    if (mode === 'dying' || mode === 'over' || mode === 'revive') measureOverArea();
+  }
+
+  // ---------- 让开容器右上角的按钮 ----------
+  // 小红书在页面右上角盖着「更多 / 关闭」胶囊（老版本是返回、作者、分享几个单独的按钮），位置用 getWindowInfo 问。
+  // 左右分开算：暂停、声音、倒计时排到胶囊下面；左边没有按钮的话，关卡牌就和胶囊并排
+  let barKnown = false;
+  function setBar(hud, btn, bar, side) {
+    app.style.setProperty('--hud-top', hud);
+    app.style.setProperty('--btn-top', btn);
+    app.style.setProperty('--bar', bar);
+    app.style.setProperty('--side', side);
+  }
+  function applyBar(info) {
+    const mb = info.menuButtons || {};
+    const shown = (b) => !!b && b.width > 0 && b.height > 0 && b.bottom > 0 && b.left >= 0;
+    const cap = shown(mb.capsule) ? mb.capsule : null;
+    const w = info.windowWidth || window.innerWidth, safe = info.safeArea || {};
+    const top = safe.top || 0, right = safe.right ? w - safe.right : 0;
+    let l = 0, r = 0, side = right + 62;      // 左半边、右半边的按钮到哪里为止；右边的按钮占多宽（至少是我们自己那列按钮的宽度）
+    (cap ? [cap] : [mb.back, mb.me, mb.share].filter(shown)).forEach((b) => {
+      if (b.left < w / 2) l = Math.max(l, b.bottom);
+      else { r = Math.max(r, b.bottom); side = Math.max(side, w - b.left + 8); }
+    });
+    const hud = l ? Math.max(top + 14, l + 8) : cap ? Math.max(top + 8, cap.bottom - cap.height / 2 - 15) : top + 14;   // 关卡牌高 30
+    const btn = r ? Math.max(top + 14, r + 8) : top + 14;
+    setBar(`${hud}px`, `${btn}px`, `${l || r ? Math.max(l, r) + 18 : 0}px`, `${side}px`);
+    barKnown = true;
+  }
+  async function askBar() {
+    if (!mini()) return;
+    await askVersion();
+    if (can(VER_WINDOW, 'getWindowInfo')) {
+      try { applyBar(await mini().getWindowInfo()); } catch (e) { /* 没问到 */ }
+    }
+    // 在容器里却问不到位置（客户端太老）：顶上先空出一行按钮
+    if (!barKnown) setBar('calc(var(--sat) + 56px)', 'calc(var(--sat) + 56px)', 'calc(var(--sat) + 66px)', 'calc(var(--sar) + 110px)');
+    remeasure();
+    if (mode === 'ready') snapHome();
   }
 
   let dprQuery = null;
@@ -1158,10 +1265,8 @@
   // 整塔摇晃：塔顶此刻往右挪了多少、幅度、相位、重心靠边的程度（0～1）、弯曲用的塔高（平滑地跟着塔顶）
   let swU = 0, swA = 0, swPh = 0, swLean = 0, swH = 60;
   let score = 0, floors = 0, combo = 0, maxCombo = 0, perfects = 0;
-  let best = parseInt(store.get(KEY_BEST, '0'), 10) || 0;
-  let far = parseInt(store.get(KEY_FAR, '0'), 10) || 0;
-  let runBest = best;             // 这一局开始时的最佳：复活后接着玩，也要跟开局前的纪录比
-  let lastIsNew = false, prevBest = 0;
+  let best = 0, far = 0;          // 最佳分数、最远叠到过第几层（首页写“最远抵达某站”用），启动后从存档里读
+  let runBest = 0;                // 这一局开始时的最佳：复活后接着玩，也要跟开局前的纪录比
   let revived = false;            // 这一局的免费复活用掉了没有
   let undo = [];                  // 跟着最后一块一起倒掉的那些积木（倒之前的样子），复活时立回去
   let mend = 0, mendFrom = 0;     // 复活动画：1 → 0；从第几块起是立回去的
@@ -1467,7 +1572,7 @@
 
     // 落地那一下只响普通的“叮”（录屏如此，精准也一样）；连击、变宽、过关的声音都等计分那一刻再响
     sound.place();
-    if (precise) vibrate(12);
+    if (precise) vibrate('light');
     if (hintStep === 2) { hintStep = 3; showHint('等它站稳', 0, false); }
     pendB = cur;
     pendPts = pts;
@@ -1523,6 +1628,7 @@
     effects.push({ type: 0, x: cur.x, y: cur.y + cur.h, w: cur.w, h: cur.h, t: 0, dur: 0.5, k: pendPrecise, sp: null });
     updateScore(true);
     syncCombo();
+    saveRecord();
   }
 
   function afterSettle() {
@@ -1607,7 +1713,7 @@
     rewardOn = true;
     phase = 'reward';
     rewardT = REWARD_DUR;
-    vibrate(25);
+    vibrate('medium');
   }
 
   function hideReward() {
@@ -1655,6 +1761,11 @@
   function updateScore(animate) {
     ui.score.textContent = String(score);
     syncTag();
+    syncHudBest();
+    // 录屏里分数是直接换数字，不放大弹一下
+  }
+
+  function syncHudBest() {
     // 有历史纪录时显示“最佳 N”，本局超过了就提示“新纪录！”；第一次玩不显示
     const text = runBest <= 0 ? '' : score > runBest ? '新纪录！' : `最佳 ${runBest}`;
     if (text !== hudBestShown) {
@@ -1662,7 +1773,6 @@
       ui.hudBest.textContent = text; hudBestShown = text;
       if (rowChanged) measureReady();
     }
-    // 录屏里分数是直接换数字，不放大弹一下
   }
 
   let comboShown = -1;
@@ -1702,10 +1812,19 @@
     }
   }
 
-  // 存纪录。塔倒、暂停（回首页要先暂停，切到后台也会自动暂停）、关掉页面时都存一次，玩到一半离开也不会白玩
+  // 存纪录。破了纪录以后每块计分时都存；塔倒、暂停（回首页要先暂停，切到后台也会自动暂停）、关掉页面时再存一次。
+  // 容器的存储是异步的，只在关页面那一刻存可能来不及
   function saveRecord() {
-    if (floors > far) { far = floors; store.set(KEY_FAR, far); }
-    if (score > best) { best = score; store.set(KEY_BEST, best); }
+    if (floors > far) far = floors;
+    if (score > best) best = score;
+    if (unsaved()) syncSave(true);
+  }
+
+  // 存档读到、存好或没存上以后，把写着纪录的几处字更新一下
+  function showRecord() {
+    ui.startBest.textContent = homeBestText();
+    syncHudBest();
+    if (mode === 'dying' || mode === 'revive' || mode === 'over') fillRecord();
   }
 
   function gameOver(missDelay) {
@@ -1713,11 +1832,9 @@
     dyingT = 0;
     phase = 'settle';
     sound.miss(missDelay);
-    vibrate(40);
+    vibrate('heavy');
     hintStep = 0; hideHint();
     // 分数栏和暂停按钮都留着，0.8 秒后和结算一起瞬间切换（录屏如此）；这段时间点暂停不起作用
-    lastIsNew = score > runBest;
-    prevBest = runBest;
     saveRecord();
     hideBanner();
     syncCombo();
@@ -1727,14 +1844,19 @@
 
   function fillResult() {
     ui.resultScore.textContent = String(score);
-    // 照录屏的写法：「新纪录 · 搭到某站」，下面的小牌写比之前高多少分
-    const where = `搭到${ZONES[zoneFor(floors)].name}`;
-    ui.resultLabel.textContent = lastIsNew ? `新纪录 · ${where}` : where;
+    fillRecord();
     ui.statFloors.textContent = String(floors);
     ui.statPerfect.textContent = String(perfects);
     ui.statCombo.textContent = String(maxCombo);
-    ui.resultBest.textContent = !lastIsNew ? `最佳纪录 ${best} 分`
-      : prevBest > 0 ? `新纪录 · 比之前高 ${score - prevBest} 分` : '第一次纪录';
+  }
+
+  // 照录屏的写法：「新纪录 · 搭到某站」，下面的小牌写比之前高多少分
+  const unsavedText = () => (unsaved() ? '（未保存）' : '');
+  function fillRecord() {
+    const isNew = score > runBest, where = `搭到${ZONES[zoneFor(floors)].name}`;
+    ui.resultLabel.textContent = isNew ? `新纪录 · ${where}` : where;
+    ui.resultBest.textContent = (!isNew ? `最佳纪录 ${best} 分`
+      : runBest > 0 ? `新纪录 · 比之前高 ${score - runBest} 分` : '第一次纪录') + unsavedText();
   }
 
   // ---------- 复活：每局一次，退回到最后一块落下之前 ----------
@@ -1880,7 +2002,7 @@
     sound.unlock();
   }
 
-  const homeBestText = () => (best > 0 ? `最远抵达 · ${ZONES[zoneFor(far)].name} · 最高 ${best} 分` : '');
+  const homeBestText = () => (best > 0 ? `最远抵达 · ${ZONES[zoneFor(far)].name} · 最高 ${best} 分${unsavedText()}` : '');
 
   // 照录屏：结算页点回首页，卡片和蓝幕在原地约 0.15 秒淡掉（后面还是倒掉的塔），然后瞬间切成首页
   function leaveResult() {
@@ -2439,7 +2561,8 @@
 
   ui.mute.addEventListener('click', (e) => {
     sound.muted = !sound.muted;
-    store.set(KEY_MUTED, sound.muted ? '1' : '0');
+    muteTouched = true;
+    syncSave(true);
     syncMute();
     if (!sound.muted) sound.unlock();
     // 鼠标/手指点的就把焦点还回去，免得之后按空格又触发这个按钮；键盘操作保留焦点
@@ -2497,18 +2620,25 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
   window.addEventListener('pagehide', saveRecord);
   document.addEventListener('contextmenu', (e) => e.preventDefault());
-  window.addEventListener('resize', () => { resizePending = true; });
+  window.addEventListener('resize', () => { resizePending = true; askBar(); });
 
   // ---------- 启动 ----------
+  // 首页的镜头直接到位，不做滑动
+  function snapHome() {
+    zoom = readyZoom;
+    camY = (readyY - H / 2) / (s * readyZoom);
+    viewX = W / 2;
+  }
   const bootT0 = performance.now();
-  ui.startBest.textContent = homeBestText();   // 先填字再量首页的位置
+  const bootInfo = launchEnv(window.xhs && window.xhs.launchOptions).windowInfo;
+  if (bootInfo) applyBar(bootInfo);            // 容器打开时附带的按钮位置，第一帧就能让开；下面再问一次准的
   resize();
   resizePending = false;
   syncMute();
   resetRun(true);
-  zoom = readyZoom;
-  camY = (readyY - H / 2) / (s * readyZoom);
-  viewX = W / 2;
+  snapHome();
+  syncSave(false);
+  askBar();
   const bootMs = +(performance.now() - bootT0).toFixed(2);
   requestAnimationFrame((t) => { last = t; frame(t); });
 
@@ -2524,7 +2654,7 @@
           top: t && { x: t.x, y: t.y, w: t.w, h: t.h, type: t.type, cyl: t.cyl, wobA: t.wobA, wob: t.wob, tilt: t.wobA > 0 && t.wob < WOB_DUR ? t.wobDir * wobAngle(t) : 0 },
           sway: { u: swU, a: swA, lean: swLean, period: SWAY_T0 + SWAY_DT * floors, topViewX: topViewX() },
           sprites: tower.reduce((n, b) => n + (b.spr ? 1 : 0), 0),
-          camY, camX, zoom, viewX, skyAlt, W, H, s, DPR, over: { ...over },
+          camY, camX, zoom, viewX, skyAlt, W, H, s, DPR, over: Object.assign({}, over),
         };
       },
       drop, startGame, restart, pause, resume, goHome, revive, skipRevive, leanWith,
@@ -2579,7 +2709,7 @@
       },
       textSpriteCount: () => textSprites.size,
       bootMs,
-      resizeCost() { const t0 = performance.now(); resize(); return +(performance.now() - t0).toFixed(2); },
+      resizeCost() { const t0 = performance.now(); resize(true); return +(performance.now() - t0).toFixed(2); },
     };
     window.__AB = AB;
   }

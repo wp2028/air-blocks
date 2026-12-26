@@ -27,11 +27,38 @@ body {
   overscroll-behavior: none;
 }
 
-#app { position: fixed; inset: 0; overflow: hidden; }
+#app {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  /* 刘海、底部横条占掉的距离。小红书的电脑模拟器注入 --safe-area-inset-*，手机上用 env()；Chrome 69 以前两样都没有，按 0 算 */
+  --sat: var(--safe-area-inset-top, 0px);
+  --sar: var(--safe-area-inset-right, 0px);
+  --sab: var(--safe-area-inset-bottom, 0px);
+  --sal: var(--safe-area-inset-left, 0px);
+  /* 左上角那一列的顶边、右上角按钮的顶边、首页文字最高能到哪、横屏时结算卡片右边让出多宽。
+     小红书在页面右上角盖着「更多 / 关闭」胶囊按钮，脚本问到它的位置后改写这几个（game.js 的 applyBar） */
+  --hud-top: calc(var(--sat) + 14px);
+  --btn-top: calc(var(--sat) + 14px);
+  --bar: 0px;
+  --side: calc(var(--sar) + 62px);
+}
+@supports (top: env(safe-area-inset-top, 0px)) {
+  #app {
+    --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+    --sar: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+    --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+    --sal: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  }
+}
 
 #stage {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
   width: 100%;
   height: 100%;
   display: block;
@@ -43,9 +70,9 @@ body {
 .hud {
   position: absolute;
   /* 照录屏：分数、连击牌都靠左；开局和塔倒时瞬间出现、瞬间消失 */
-  left: calc(env(safe-area-inset-left, 0px) + 22px);
+  left: calc(var(--sal) + 22px);
   right: 120px;
-  top: calc(env(safe-area-inset-top, 0px) + 14px);  /* 关卡牌和右边的按钮顶边对齐 */
+  top: var(--hud-top);            /* 关卡牌和右边的按钮顶边对齐；在小红书里和右上角的胶囊对齐 */
   text-align: left;
   pointer-events: none;
   contain: layout style;          /* 分数变化只在这块里重新排版 */
@@ -84,13 +111,15 @@ body {
 
 .score {
   display: inline-block;
-  font-size: clamp(48px, 14vmin, 72px);
+  font-size: 14vmin;               /* 限制在 48～72 像素之间，见下面两条 */
   font-weight: 800;
   line-height: 1;
   letter-spacing: 1px;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 2px 2px rgba(20, 40, 90, .25), 0 4px 18px rgba(20, 40, 90, .35);
 }
+@media (max-width: 342px), (max-height: 342px) { .score { font-size: 48px; } }
+@media (min-width: 515px) and (min-height: 515px) { .score { font-size: 72px; } }
 
 .hud-best {
   margin-top: 8px;
@@ -104,8 +133,8 @@ body {
 .icon-btn {
   position: absolute;
   z-index: 30;
-  top: calc(env(safe-area-inset-top, 0px) + 14px);
-  right: calc(env(safe-area-inset-right, 0px) + 14px);
+  top: var(--btn-top);
+  right: calc(var(--sar) + 14px);
   width: 40px;
   height: 40px;
   border: 0;
@@ -119,17 +148,21 @@ body {
   transition: background-color .15s ease, transform .08s ease;
 }
 .icon-btn:active { transform: scale(.92); }
-.icon-btn svg { width: 22px; height: 22px; filter: drop-shadow(0 1px 2px rgba(20, 40, 90, .3)); }
+.icon-btn svg { display: block; width: 22px; height: 22px; margin: 0 auto; filter: drop-shadow(0 1px 2px rgba(20, 40, 90, .3)); }
 .icon-btn .ic-off { display: none; }
 .icon-btn[aria-pressed="true"] .ic-on { display: none; }
 .icon-btn[aria-pressed="true"] .ic-off { display: block; }
 
-.icon-btn:focus-visible,
-.primary-btn:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.icon-btn:focus,
+.primary-btn:focus { outline: 3px solid #fff; outline-offset: 3px; }
+.text-btn:focus,
+.result-home:focus { outline: 3px solid #ffb347; }
+/* 手指、鼠标点的不显示焦点框，键盘操作才显示。老内核不认识这条，就一直显示 */
+button:focus:not(:focus-visible) { outline: none; }
 
 /* 暂停按钮在左上角 */
 /* 照录屏：深色实心圆、白色两竖，在右上角；游戏里声音按钮让到它左边 */
-.hud:not(.hide) ~ #muteBtn { right: calc(env(safe-area-inset-right, 0px) + 64px); }
+.hud:not(.hide) ~ #muteBtn { right: calc(var(--sar) + 64px); }
 .pause-btn { background: #141c36; box-shadow: 0 0 0 1.5px rgba(49, 73, 103, .9); }
 .pause-btn svg { width: 20px; height: 20px; filter: none; }
 .icon-btn[hidden] { display: none; }
@@ -156,8 +189,8 @@ body {
 .timer {
   position: absolute;
   z-index: 15;
-  top: calc(env(safe-area-inset-top, 0px) + 64px);
-  right: calc(env(safe-area-inset-right, 0px) + 12px);
+  top: calc(var(--btn-top) + 50px);
+  right: calc(var(--sar) + 12px);
   width: 48px;                    /* 照录屏：48 像素的深蓝圆，白色圆环，数字下面一个“秒”字 */
   height: 48px;
   display: flex;
@@ -168,7 +201,7 @@ body {
   opacity: 0;                     /* 松手时立刻消失，新积木出来时 0.15 秒淡入 */
 }
 .timer.show { opacity: 1; transition: opacity .15s linear; }
-.timer svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.timer svg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 .timer-rim { fill: #314967; }
 .timer-bg { fill: #2f5181; stroke: #6f8fba; stroke-width: 3.5; }
 .timer-arc {
@@ -195,21 +228,25 @@ body {
 /* ---------- 过关提示（照录屏：整屏变暗，顶上撒一把彩纸，文字一行行出现） ---------- */
 .zone {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 18;
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding-top: calc(env(safe-area-inset-top, 0px) + min(212px, 26vh));   /* 排在左上角分数、连击牌、提示小牌那一列的下面 */
+  padding-top: calc(var(--hud-top) - 14px + 26vh);   /* 排在左上角分数、连击牌、提示小牌那一列的下面；26vh 最多算 212 像素 */
   pointer-events: none;
   background: rgba(6, 9, 18, .63);
   opacity: 0;
   visibility: hidden;
   transition: opacity .25s linear, visibility 0s linear .25s;
 }
+@media (min-height: 816px) { .zone { padding-top: calc(var(--hud-top) + 198px); } }
 .zone.show.under { visibility: hidden; transition: none; }   /* 暂停时先藏起来，继续后再露出来 */
 .zone.show { opacity: 1; visibility: visible; transition: opacity .15s linear; }
-.zone-card { width: min(250px, 72vw); color: #f6f1e4; text-align: center; }
+.zone-card { width: 72vw; max-width: 250px; color: #f6f1e4; text-align: center; }
 .zone.show .zone-card > * { animation: zoneIn .28s ease-out both; }
 .zone.show .zone-icon { animation-delay: .02s; }
 .zone.show .zone-pass { animation-delay: .1s; }
@@ -233,11 +270,12 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 16px;
   font-size: 12px;
   color: rgba(246, 241, 228, .8);
 }
 .zone-pass::before, .zone-pass::after { content: ''; width: 14px; height: 1px; background: rgba(246, 241, 228, .45); }
+.zone-pass::before { margin-right: 16px; }
+.zone-pass::after { margin-left: 16px; }
 .zone-name { margin-top: 6px; font-size: 38px; font-weight: 800; line-height: 1.25; }
 .zone-kicker { margin-top: 4px; font-size: 13px; color: rgba(246, 241, 228, .72); }
 .zone-desc { margin-top: 8px; font-size: 12px; color: rgba(246, 241, 228, .62); }
@@ -273,7 +311,10 @@ body {
 /* ---------- 奖励弹窗：连续对准满 10 次（只动 transform 和 opacity，不触发重新排版） ---------- */
 .reward {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 18;
   display: flex;
   align-items: center;
@@ -333,8 +374,10 @@ body {
 .reward-ribbon::before { left: -14px; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 32% 50%); }
 .reward-ribbon::after { right: -14px; clip-path: polygon(0 0, 100% 0, 68% 50%, 100% 100%, 0 100%); }
 .reward.show .reward-ribbon { animation: rewardRibbon .34s cubic-bezier(.2, .9, .3, 1.2) .16s both; }
-.reward-label { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; font-size: 13px; font-weight: 600; letter-spacing: 1px; color: #ffe9b0; }
+.reward-label { display: flex; align-items: center; justify-content: center; margin-top: 14px; font-size: 13px; font-weight: 600; letter-spacing: 1px; color: #ffe9b0; }
 .reward-label::before, .reward-label::after { content: ''; width: 26px; height: 1px; background: rgba(255, 215, 106, .55); }
+.reward-label::before { margin-right: 10px; }
+.reward-label::after { margin-left: 10px; }
 .reward.show .reward-label { animation: zoneIn .28s ease-out .26s both; }
 .reward-num { line-height: 1.1; }
 .reward-num small { position: absolute; margin: 38px 0 0 5px; font-size: 17px; font-weight: 700; color: #ffe9b0; }   /* 不占宽度，数字才居中 */
@@ -374,7 +417,8 @@ body {
   background: rgba(10, 20, 50, .38);
 }
 .pause-card {
-  width: min(300px, 100%);
+  width: 100%;
+  max-width: 300px;
   padding: 24px 20px 12px;
   border-radius: 24px;
   background: #141c36;             /* 和结算卡片同一套深色 */
@@ -401,7 +445,6 @@ body {
   touch-action: manipulation;
 }
 .text-btn:active { background: rgba(255, 255, 255, .1); }
-.text-btn:focus-visible { outline: 3px solid #ffb347; }
 
 /* ---------- 塔倒了，要不要复活（版式照录屏：倒掉的小塔、标题、本局成绩、复活、跳过） ---------- */
 .revive-pic { height: 84px; margin-bottom: 6px; display: grid; place-items: center; }
@@ -416,7 +459,10 @@ body {
 /* ---------- 浮层通用 ---------- */
 .overlay {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 20;
   opacity: 0;
   visibility: hidden;
@@ -437,17 +483,21 @@ body {
   flex-direction: column;
   align-items: center;
   /* 照录屏：标题在上，叠好的积木在中间，「开始游戏」在岛的下方 */
-  padding: calc(env(safe-area-inset-top, 0px) + 12vh) 24px calc(env(safe-area-inset-bottom, 0px) + 7vh);
+  padding: 0 24px calc(var(--sab) + 7vh);
   text-align: center;
   cursor: pointer;
 }
+/* 标题上面的留白：屏幕高的 12%，但至少让到右上角胶囊按钮的下面 */
+.start::before { content: ''; flex: none; height: calc(var(--sat) + 12vh); min-height: var(--bar); }
 
 /* 标题：金色渐变的字，外面一圈深蓝圆角描边，下面压一层更深的当厚度。用 SVG 画，描边的角才是圆的 */
 .title {
   position: relative;
-  font-size: clamp(42px, 12.5vmin, 64px);
+  font-size: 12.5vmin;             /* 限制在 42～64 像素之间，见下面两条 */
   font-weight: 900;
 }
+@media (max-width: 336px), (max-height: 336px) { .title { font-size: 42px; } }
+@media (min-width: 512px) and (min-height: 512px) { .title { font-size: 64px; } }
 .title-art { display: block; width: 4.7em; height: 1.1em; overflow: visible; }
 .tt-edge { fill: #2f41a0; stroke: #2f41a0; stroke-width: 13px; stroke-linejoin: round; }
 .tt-side { fill: #1c2766; stroke: #1c2766; stroke-width: 13px; stroke-linejoin: round; }
@@ -530,14 +580,15 @@ body {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 0 16px calc(env(safe-area-inset-bottom, 0px) + 22px);
+  padding: 0 16px calc(var(--sab) + 22px);
   background: linear-gradient(180deg, rgba(10, 20, 50, 0) 40%, rgba(10, 20, 50, .32));
 }
 
 .result-card {
   /* 照录屏：深色卡片，一行标题、大号分数、一条纪录小牌、三格数据、一个按钮，右上角回首页 */
   position: relative;
-  width: min(360px, 100%);
+  width: 100%;
+  max-width: 360px;
   padding: 22px 20px 20px;
   border-radius: 24px;
   background: #141c36;
@@ -565,9 +616,8 @@ body {
   color: #f2f5ff;
   cursor: pointer;
 }
-.result-home svg { width: 22px; height: 22px; }
+.result-home svg { display: block; width: 22px; height: 22px; margin: 0 auto; }
 .result-home:active { background: rgba(255, 255, 255, .12); }
-.result-home:focus-visible { outline: 3px solid #ffb347; }
 
 .result-label { padding: 0 34px; font-size: 16px; font-weight: 700; }
 .result-score { margin-top: 2px; line-height: 1.1; }
@@ -586,12 +636,12 @@ body {
 .result-stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-gap: 8px;
   margin-top: 10px;
 }
-.result-stats div { display: flex; flex-direction: column; gap: 3px; padding: 9px 4px; border-radius: 14px; background: #1b2444; }
+.result-stats div { display: flex; flex-direction: column; padding: 9px 4px; border-radius: 14px; background: #1b2444; }
 .result-stats span { font-size: 11px; color: rgba(242, 245, 255, .7); }
-.result-stats b { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.result-stats b { margin-top: 3px; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 .result .primary-btn {
   margin-top: 14px;
@@ -626,7 +676,7 @@ body {
 
 /* ---------- 矮屏（小手机、电脑矮窗口）：结算卡片收紧 ---------- */
 @media (max-height: 620px) {
-  .start { padding-top: calc(env(safe-area-inset-top, 0px) + 7vh); }
+  .start::before { height: calc(var(--sat) + 7vh); }
   .subtitle { margin-top: 12px; }
   .primary-btn { margin-top: 14px; height: 46px; }
   .result-card { padding: 20px 16px 14px; }   /* 顶部留出“新纪录”角标的位置 */
@@ -641,11 +691,11 @@ body {
 /* ---------- 手机横屏：结算卡片放右边，塔在左边 ---------- */
 @media (orientation: landscape) and (max-height: 520px) {
   /* 高度不够：关卡牌放到分数右边，不占一行 */
-  .hud { top: calc(env(safe-area-inset-top, 0px) + 8px); display: grid; grid-template-columns: auto 1fr; justify-items: start; align-items: center; }
+  .hud { top: calc(var(--hud-top) - 6px); display: grid; grid-template-columns: auto 1fr; justify-items: start; align-items: center; }
   .hud > * { grid-column: 1 / -1; }
   .hud > .score { grid-area: 1 / 1; }
   .hud > .stage-tag { grid-area: 1 / 2; margin: 0 0 0 14px; }
-  .start { padding-top: calc(env(safe-area-inset-top, 0px) + 4vh); }
+  .start::before { height: calc(var(--sat) + 4vh); }
   .title { font-size: 38px; }
   .subtitle { margin-top: 8px; font-size: 14px; line-height: 1.5; }
   .start-best { margin-top: 6px; }
@@ -653,10 +703,10 @@ body {
   .result {
     align-items: center;
     justify-content: flex-end;
-    padding: 12px calc(env(safe-area-inset-right, 0px) + 62px) 12px 12px;      /* 右边让出声音按钮那一列 */
+    padding: 12px var(--side) 12px 12px;      /* 右边让出声音按钮那一列 */
     background: linear-gradient(90deg, rgba(10, 20, 50, 0) 40%, rgba(10, 20, 50, .3));
   }
-  .result-card { width: min(320px, 46vw); transform: translateX(28px) scale(.97); }
+  .result-card { width: 46vw; max-width: 320px; transform: translateX(28px) scale(.97); }
   .revive-pic { display: none; }      /* 高度不够，不放小图 */
   .reward { padding: 46px 0 0; }
   .reward-tip { display: none; }
